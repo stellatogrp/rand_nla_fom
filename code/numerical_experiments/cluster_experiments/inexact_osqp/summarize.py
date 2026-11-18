@@ -23,11 +23,17 @@ instances; ``converged`` counts them), with five checks per run:
 * ``work``: no per-step violation of Theorem ``thm:deterministic-inner-work``
   and the total within its bound (runs with constants).
 
-The last three need the untimed diagnostic replay of ``run.py``
-(``theory_checked`` counts the runs that had one; a run without one passes
-them vacuously), and ``replay_ok`` counts the replays that retraced their
-timed run.  ``residual_failures`` counts the diagnostic exact solves that
-could not be certified; their per-step checks are skipped, not passed.
+The last three need the untimed diagnostic replay of ``run.py``, and each
+has one of four outcomes per run, never conflated: passed and failed
+(``<check>_passed``, ``<check>_failed``), not applicable (OSQP rows; the work
+bounds of runs without verified constants, near-exact or restarted runs),
+and missing.  Missing is counted as ``theory_not_run`` (no replay was asked
+for, the grid by default) or ``theory_unavailable`` (a replay that diverged,
+``replay_diverged``, or checks the diagnostics could not compute);
+``residual_failures`` counts the diagnostic exact solves that could not be
+certified.  ``summarize`` prints a warning for every failed, diverged, or
+unavailable count, and reruns of interrupted rows are visible as skipped
+rows (``run.read_tables``).
 
 ``heuristics.csv``, one row per study, instance, and heuristic, comparing
 the heuristic's run with the best run of the sweep it chooses from (fewest
@@ -74,11 +80,15 @@ SUMMARY_FIELDS = [
     "instances",
     "converged",
     "certificate_ok",
-    "decrease_ok",
-    "outer_ok",
-    "work_ok",
-    "theory_checked",
-    "replay_ok",
+    "decrease_passed",
+    "decrease_failed",
+    "outer_passed",
+    "outer_failed",
+    "work_passed",
+    "work_failed",
+    "theory_unavailable",
+    "theory_not_run",
+    "replay_diverged",
     "residual_failures",
     "rho",
     "tau",
@@ -147,28 +157,51 @@ def checks(row: dict) -> dict:
         return dict(
             converged=converged,
             certificate_ok=certificate,
-            decrease_ok=True,
-            outer_ok=True,
-            work_ok=True,
+            decrease="not_applicable",
+            outer="not_applicable",
+            work="not_applicable",
         )
-    decrease = _float(row, "decrease_violation")
-    ratio = _float(row, "ratio_violation")
-    decrease_ok = (math.isnan(decrease) or decrease <= TOLERANCE) and (
-        math.isnan(ratio) or ratio <= TOLERANCE
-    )
-    outer = _float(row, "outer_ratio")
-    per_step = _float(row, "per_step_violations")
-    total = _float(row, "total_ratio")
-    work_ok = (math.isnan(per_step) or per_step == 0) and (
-        math.isnan(total) or total <= 1.0
-    )
-    return dict(
-        converged=converged,
-        certificate_ok=certificate,
-        decrease_ok=decrease_ok,
-        outer_ok=math.isnan(outer) or outer <= 1.0,
-        work_ok=work_ok,
-    )
+    replay = row.get("replay_identical", "")
+    if replay == "":
+        # No replay was asked for (the grid by default): nothing to check.
+        theory = dict(decrease="not_run", outer="not_run", work="not_run")
+    elif replay != "True":
+        # A replay that diverged gives no diagnostics: the checks are missing.
+        theory = dict(decrease="unavailable", outer="unavailable", work="unavailable")
+    else:
+        decrease = _float(row, "decrease_violation")
+        ratio = _float(row, "ratio_violation")
+        if (math.isfinite(decrease) and decrease > TOLERANCE) or (
+            math.isfinite(ratio) and ratio > TOLERANCE
+        ):
+            decrease_state = "failed"
+        elif math.isfinite(decrease):
+            decrease_state = "passed"
+        else:
+            decrease_state = "unavailable"
+        outer = _float(row, "outer_ratio")
+        outer_state = (
+            "unavailable"
+            if not math.isfinite(outer)
+            else ("passed" if outer <= 1.0 else "failed")
+        )
+        relative = row.get("contraction") == "deterministic" and row.get(
+            "exact_tolerance"
+        ) in ("", None)
+        per_step = _float(row, "per_step_violations")
+        total = _float(row, "total_ratio")
+        if not relative:
+            work_state = "not_applicable"  # no bound claimed for this run
+        elif (math.isfinite(per_step) and per_step > 0) or (
+            math.isfinite(total) and total > 1.0
+        ):
+            work_state = "failed"
+        elif math.isfinite(per_step) and math.isfinite(total):
+            work_state = "passed"
+        else:
+            work_state = "unavailable"  # e.g. exact solves that failed
+        theory = dict(decrease=decrease_state, outer=outer_state, work=work_state)
+    return dict(converged=converged, certificate_ok=certificate, **theory)
 
 
 def _median(values) -> float:
@@ -205,13 +238,21 @@ def summarize_study(rows: list[dict]) -> list[dict]:
                 instances=len(group),
                 converged=sum(c["converged"] for c in results),
                 certificate_ok=sum(c["certificate_ok"] for c in results),
-                decrease_ok=sum(c["decrease_ok"] for c in results),
-                outer_ok=sum(c["outer_ok"] for c in results),
-                work_ok=sum(c["work_ok"] for c in results),
-                theory_checked=sum(
-                    math.isfinite(_float(r, "initial_distance")) for r in group
+                **{
+                    f"{check}_{state}": sum(c[check] == state for c in results)
+                    for check in ("decrease", "outer", "work")
+                    for state in ("passed", "failed")
+                },
+                # Runs with at least one check that should have run and could
+                # not (a diverged replay, an uncertified exact solve).
+                theory_unavailable=sum(
+                    "unavailable" in (c["decrease"], c["outer"], c["work"])
+                    for c in results
                 ),
-                replay_ok=sum(r.get("replay_identical") == "True" for r in group),
+                theory_not_run=sum(c["decrease"] == "not_run" for c in results),
+                replay_diverged=sum(
+                    r.get("replay_identical") == "False" for r in group
+                ),
                 residual_failures=int(
                     sum(
                         _float(r, "residual_failures")
@@ -419,9 +460,10 @@ def main(argv: list[str] | None = None) -> None:
         "instances",
         "converged",
         "certificate_ok",
-        "decrease_ok",
-        "outer_ok",
-        "work_ok",
+        "decrease_passed",
+        "outer_passed",
+        "work_passed",
+        "theory_unavailable",
         "outer_iterations",
         "inner_steps",
         "seconds",
@@ -444,19 +486,20 @@ def main(argv: list[str] | None = None) -> None:
             f"(rank {row.get('rank', '')}/{row['candidates']}, "
             f"best {row.get('best_label', '')})"
         )
-    failed = [
-        r
-        for r in summary
-        if r["group"] != "osqp"
-        and min(r["decrease_ok"], r["outer_ok"], r["work_ok"]) < r["instances"]
-    ]
+    failed = sum(
+        r["decrease_failed"] + r["outer_failed"] + r["work_failed"] for r in summary
+    )
     if failed:
-        print(f"\ntheory checks failed in {len(failed)} study/label rows")
-    diverged = [r for r in summary if r["replay_ok"] < r["theory_checked"]]
+        print(f"\ntheory checks FAILED {failed} times (the *_failed columns)")
+    diverged = sum(r["replay_diverged"] for r in summary)
     if diverged:
         print(
-            f"diagnostic replays differ from their timed runs in {len(diverged)} rows"
+            f"{diverged} diagnostic replays diverged from their timed runs: "
+            "their theory checks are unavailable, not passed"
         )
+    missing = sum(r["theory_unavailable"] for r in summary)
+    if missing:
+        print(f"{missing} runs have theory checks unavailable (theory_unavailable)")
     unavailable = sum(r["residual_failures"] for r in summary)
     if unavailable:
         print(

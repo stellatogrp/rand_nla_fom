@@ -374,7 +374,11 @@ def test_study_runs_resumes_and_summarizes(tmp_path):
         if row["group"] == "osqp":
             continue
         n = row["instances"]
-        assert row["decrease_ok"] == n and row["outer_ok"] == n and row["work_ok"] == n
+        for check in ("decrease", "outer", "work"):
+            assert row[f"{check}_failed"] == "0"
+        assert row["theory_unavailable"] == "0" and row["replay_diverged"] == "0"
+        if row["group"] != "grid":  # replayed: actually checked
+            assert row["decrease_passed"] == n and row["outer_passed"] == n
         assert row["certificate_ok"] == n
     from plots import inexact_osqp as figures
 
@@ -1154,3 +1158,61 @@ def test_an_interrupted_write_leaves_one_trajectory_per_run(tmp_path):
         assert ks == sorted(set(ks)), f"{label} has more than one trajectory"
         assert ks[0] == 0
     assert runner.committed_histories(directory) == histories
+
+
+def test_a_runs_row_cut_short_is_redone_not_taken_as_a_result(tmp_path, capsys):
+    """Killed inside the runs.csv append: the run is redone on resume."""
+    arguments = _tiny(tmp_path, "--groups", "exact", "sigma", "--sigmas", "0.1")
+    directory = runner.main(arguments)
+    runs_path = directory / "seed0" / "runs.csv"
+    lines = runs_path.read_text().splitlines(keepends=True)
+    label = lines[-1].split(",")[5]
+    # Only the first six fields of the last row reached the disk.
+    runs_path.write_text("".join(lines[:-1]) + ",".join(lines[-1].split(",")[:6]))
+    # Aggregation skips the partial row, loudly, instead of reading a result.
+    rows = runner.read_tables(directory, "runs")
+    assert label not in {r["label"] for r in rows}
+    assert "incomplete rows skipped" in capsys.readouterr().err
+    runner.main(arguments)  # resume: the run is redone
+    rows = runner.read_tables(directory, "runs")
+    labels = [r["label"] for r in rows]
+    assert labels.count(label) == 1 and len(labels) == len(set(labels))
+    assert all(runner.complete(r, "runs") for r in rows)
+    assert "incomplete rows skipped" not in capsys.readouterr().err
+
+
+def test_diverged_replays_are_reported_unavailable_not_passed(capsys, tmp_path):
+    from inexact_osqp import summarize
+
+    def row(replay, decrease):
+        return dict(
+            study="s",
+            rows="1",
+            cols="1",
+            seed="0",
+            label="sigma0.1",
+            group="sigma",
+            solver="gmres_schur",
+            contraction="deterministic",
+            exact_tolerance="",
+            converged="True",
+            eps="1e-8",
+            dual_residual="1e-9",
+            primal_residual="1e-9",
+            replay_identical=replay,
+            decrease_violation=decrease,
+            ratio_violation="0",
+            outer_ratio="0.5" if decrease != "nan" else "nan",
+            per_step_violations="0" if decrease != "nan" else "nan",
+            total_ratio="0.5" if decrease != "nan" else "nan",
+        )
+
+    (summary,) = summarize.summarize_study(
+        [row("True", "0"), dict(row("False", "nan"), seed="1")]
+    )
+    assert summary["replay_diverged"] == 1 and summary["theory_unavailable"] == 1
+    assert summary["decrease_passed"] == 1 and summary["decrease_failed"] == 0
+    assert summary["outer_passed"] == 1 and summary["work_passed"] == 1
+    # The grid, without a replay by design, is "not run", not passed.
+    (grid,) = summarize.summarize_study([dict(row("", "nan"), group="grid")])
+    assert grid["theory_not_run"] == 1 and grid["decrease_passed"] == 0

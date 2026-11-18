@@ -93,6 +93,7 @@ import math
 import os
 import platform
 import statistics
+import sys
 import time
 from pathlib import Path
 
@@ -1231,38 +1232,83 @@ def seed_paths(directory: Path, seed: int) -> dict[str, Path]:
     }
 
 
-def prune_histories(path: Path, done: set) -> int:
-    """Drop the history rows of runs that are not in ``runs.csv``; their count.
+LANDSCAPE_FIELDS = ["seed", "log10_rho", "log10_tau", "log10_work"]
 
-    A run's history is appended before its ``runs.csv`` row, which commits
-    it, so an interruption between the two leaves an uncommitted history;
-    the run is redone on resume, and its old rows must go first (they would
-    otherwise join the new trajectory).  A row cut short by the interruption
-    is dropped too.  The file is rewritten atomically.
+
+def table_fields(table: str) -> list[str]:
+    """The columns every row of ``table`` has when it was written completely."""
+    return dict(
+        runs=RUN_FIELDS,
+        histories=HISTORY_FIELDS,
+        parameters=PARAMETER_FIELDS,
+        landscape=LANDSCAPE_FIELDS,
+    )[table]
+
+
+def complete(row: dict, table: str) -> bool:
+    """Whether a row was written in full (an append cut short leaves fields out).
+
+    ``csv.DictReader`` gives ``None`` for the fields a short line lacks; the
+    key fields must be present, and a ``runs`` row must say whether it
+    converged.
     """
-    if not path.exists():
-        return 0
-    rows = _read(path)
-    kept = [
-        r
-        for r in rows
-        if None not in r.values()
-        and r.get("seed") not in (None, "")
-        and (int(r["seed"]), r["label"]) in done
-    ]
-    if len(kept) == len(rows):
-        return 0
+    if any(row.get(field) is None for field in table_fields(table)):
+        return False
+    if row.get("seed") in ("", None):
+        return False
+    if table in ("runs", "histories") and not row.get("label"):
+        return False
+    return table != "runs" or row["converged"] in ("True", "False")
+
+
+def _rewrite(path: Path, table: str, rows: list[dict]) -> None:
+    """Replace a table by ``rows`` atomically."""
     temporary = path.with_suffix(f".{os.getpid()}.tmp")
     with temporary.open("w", newline="") as handle:
         writer = csv.DictWriter(
-            handle, fieldnames=HISTORY_FIELDS, extrasaction="ignore"
+            handle, fieldnames=table_fields(table), extrasaction="ignore"
         )
         writer.writeheader()
-        writer.writerows(kept)
+        writer.writerows(rows)
         handle.flush()
         os.fsync(handle.fileno())
     temporary.replace(path)
-    return len(rows) - len(kept)
+
+
+def repair(paths: dict[str, Path], seed: int) -> dict[str, int]:
+    """Make the tables of one instance consistent before a resume; rows dropped.
+
+    An interruption can cut an append short (any table) or fall between the
+    appends of one unit of work: a run's history is written before its
+    ``runs.csv`` row, which commits the run, and the landscape before the
+    parameters row, which commits the setup.  So, in this order: incomplete
+    rows go; histories of runs not in ``runs.csv`` go (the run is redone, and
+    its old rows would join the new trajectory); the landscape goes if the
+    parameters row is missing (it is recomputed).  Every file is rewritten
+    atomically, and only if something changes.
+    """
+    dropped = {}
+    for table, path in paths.items():
+        if not path.exists():
+            continue
+        rows = _read(path)
+        kept = [r for r in rows if complete(r, table)]
+        if table == "histories":
+            done = {
+                (r["seed"], r["label"])
+                for r in _read(paths["runs"])
+                if complete(r, "runs")
+            }
+            kept = [r for r in kept if (r["seed"], r["label"]) in done]
+        if table == "landscape":
+            committed = any(
+                complete(r, "parameters") for r in _read(paths["parameters"])
+            )
+            kept = kept if committed else []
+        if len(kept) != len(rows):
+            _rewrite(path, table, kept)
+            dropped[table] = len(rows) - len(kept)
+    return dropped
 
 
 def committed_histories(directory: Path) -> list[dict]:
@@ -1307,7 +1353,16 @@ def read_tables(directory: Path, table: str) -> list[dict]:
                 f"{path.parent} was not made with the settings and sources of "
                 f"{study}; refusing to aggregate incompatible experiments"
             )
-        rows.extend(_read(path))
+        found = _read(path)
+        kept = [r for r in found if complete(r, table)]
+        if len(kept) < len(found):
+            # An append cut short: the measurement is lost, not a result.
+            print(
+                f"warning: {len(found) - len(kept)} incomplete rows skipped in "
+                f"{path} (an interrupted write; resume the study to redo them)",
+                file=sys.stderr,
+            )
+        rows.extend(kept)
     return rows
 
 
@@ -1368,8 +1423,10 @@ def main(argv: list[str] | None = None) -> Path:
             raise SystemExit(f"{own.parent} holds results of other settings")
         if not own.exists():
             _write_json(own, settings)
+        dropped = repair(paths, seed)
+        if dropped:
+            print(f"{name} seed={seed}: dropped interrupted rows {dropped}", flush=True)
         done = {(int(r["seed"]), r["label"]) for r in _read(paths["runs"])}
-        prune_histories(paths["histories"], done)
         stored = {int(r["seed"]): r for r in _read(paths["parameters"])}
         if seed in stored:
             pending_labels = {
@@ -1390,7 +1447,7 @@ def main(argv: list[str] | None = None) -> Path:
             axis, values = setup.landscape
             _append(
                 paths["landscape"],
-                ["seed", "log10_rho", "log10_tau", "log10_work"],
+                LANDSCAPE_FIELDS,
                 [
                     dict(
                         seed=seed,
