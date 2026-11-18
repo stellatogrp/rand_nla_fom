@@ -129,6 +129,16 @@ proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
   default, so its theory columns are empty.
 - **Failures stay failures.** A heuristic run that does not converge gets no
   ratio or rank in `heuristics.csv`.
+- **A validated reference.** The reference solution (FISTA and a polish) is
+  W* of the theory checks, the oracle distance, and the error columns, so
+  its QP pair must pass the natural-map KKT test to `1e-3 eps` (recorded as
+  `truth_kkt_*`); otherwise it is recomputed once with ten times the budget,
+  and if it still fails the instance stops with an error instead of
+  reporting anything built on it.
+- **One provenance per study.** Every instance directory stores the settings
+  and source hash it was made with, and aggregation refuses instances whose
+  provenance differs from the study's. `--force` reruns instances of an
+  unchanged study only; changed settings or sources need a new `--name`.
 
 ## Running
 

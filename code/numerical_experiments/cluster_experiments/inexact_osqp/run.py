@@ -69,10 +69,14 @@ Outputs: ``<results-dir>/<name>/settings.json`` and, per instance, in
 ``<results-dir>/<name>/seed<k>/``: ``parameters.csv`` (the reference, the
 heuristic choices, constants, calibration), ``landscape.csv`` (the predicted
 ``log10 W`` on the search grid at the oracle distance), ``runs.csv`` (one row
-per run), and ``histories.csv`` (one row per outer iteration, thinned).  One
+per run), ``histories.csv`` (one row per outer iteration, thinned), and
+``settings.json`` (the provenance of the instance's tables, which
+``read_tables`` checks against the study's before aggregating).  One
 directory per instance lets one Slurm task run each seed of a study.  Runs
 are appended as they finish and an interrupted study resumes; ``--force``
-recomputes the given seeds.
+recomputes the given seeds of an unchanged study (changed settings or
+sources need another ``--name``).  The reference solution is validated
+(``validate_reference``) before anything is built on it.
 
     uv run python -m inexact_osqp.run --allow-local --rows 6000 --cols 3000 \\
         --solver gmres_schur --seeds 0 --name small_gmres_schur
@@ -102,6 +106,13 @@ ROOT = Path(__file__).resolve().parent.parent
 GROUPS = ("exact", "osqp", "grid", "rho_tau", "sigma", "stride", "all")
 CALIBRATION_DEPTH = 10
 CALIBRATION_WARMUP = 3
+# The reference solution must be a KKT point of the QP to this fraction of
+# eps (natural-map residual), so that its error is negligible in every
+# quantity built on it; otherwise one retry with ten times the budget.
+REFERENCE_FACTOR = 1e-3
+REFERENCE_RETRY = dict(
+    truth_tolerance=1e-13, truth_max_iterations=1_000_000, truth_time_limit=36_000.0
+)
 nan = float("nan")
 
 KEY_FIELDS = ["study", "dataset", "rows", "cols", "seed", "label"]
@@ -212,6 +223,9 @@ PARAMETER_FIELDS = [
     "truth_seconds",
     "truth_status",
     "truth_stationarity",
+    "truth_kkt_dual",
+    "truth_kkt_primal",
+    "truth_retried",
     "truth_value",
     "truth_support",
     "heuristic_solver",
@@ -398,6 +412,26 @@ def admissible_sigmas(args) -> list[float]:
 # -- one instance ----------------------------------------------------------------
 
 
+def validate_reference(qp: LassoQP, beta, eps: float) -> dict:
+    """Whether a LASSO solution gives a KKT point of the QP to ``REFERENCE_FACTOR eps``.
+
+    ``qp.solution`` builds ``(x*, y*)`` from ``beta`` (the multiplier in closed
+    form, so the dual residual vanishes by construction); the natural-map
+    residual ``||Ax* - Pi(Ax* + y*)||`` then measures the LASSO optimality of
+    ``beta`` (signs and complementarity of the split), independently of how the
+    reference was computed and of its own status flag.  Off the clock.
+    """
+    x, y = qp.solution(beta)
+    before = qp.products
+    dual, primal = qp.kkt_residuals(x, y)
+    qp.products = before
+    return dict(
+        ok=bool(max(dual, primal) <= REFERENCE_FACTOR * eps),
+        dual=dual,
+        primal=primal,
+    )
+
+
 class Setup:
     """The instance, its QP, the reference, and the heuristic choices."""
 
@@ -422,15 +456,29 @@ class Setup:
         started = time.perf_counter()
         smoothness = instance.smoothness()  # 2 ||D||^2, by Lanczos
         smoothness_seconds = time.perf_counter() - started
-        truth = instance.ground_truth({}, smoothness)
-        d = problem.A.shape[1]
-        self.beta_star = truth.x[:d] - truth.x[d:]
         self.qp = LassoQP(
             problem.A,
             problem.target,
             problem.regularization,
             norm_D=math.sqrt(smoothness / 2.0),
         )
+        d = problem.A.shape[1]
+        # The reference must be a KKT point of the QP to well below eps: it is
+        # W* of the theory checks, the oracle distance, and the error columns.
+        truth, retried = instance.ground_truth({}, smoothness), False
+        valid = validate_reference(self.qp, truth.x[:d] - truth.x[d:], args.eps)
+        if not valid["ok"]:
+            truth, retried = instance.ground_truth(REFERENCE_RETRY, smoothness), True
+            valid = validate_reference(self.qp, truth.x[:d] - truth.x[d:], args.eps)
+        if not valid["ok"]:
+            raise SystemExit(
+                f"seed {seed}: the reference solution fails validation (status "
+                f"{truth.status}, natural-map KKT residuals {valid['dual']:.2e}, "
+                f"{valid['primal']:.2e} > {REFERENCE_FACTOR:g} eps) after a "
+                "retry with ten times the budget; no result depending on it is "
+                "written for this instance"
+            )
+        self.beta_star = truth.x[:d] - truth.x[d:]
         self.x_star, self.y_star = self.qp.solution(self.beta_star)
         self.reference = dict(value=truth.value, beta=self.beta_star)
         self.oracle = heuristics.Distance.from_pair(
@@ -458,6 +506,9 @@ class Setup:
             truth_seconds=truth.seconds,
             truth_status=truth.status,
             truth_stationarity=truth.stationarity,
+            truth_kkt_dual=valid["dual"],
+            truth_kkt_primal=valid["primal"],
+            truth_retried=retried,
             truth_value=truth.value,
             truth_support=int(np.count_nonzero(self.beta_star)),
             heuristic_solver=self.heuristic_solver,
@@ -1161,10 +1212,38 @@ def seed_paths(directory: Path, seed: int) -> dict[str, Path]:
     }
 
 
+def seed_settings(directory: Path, seed: int) -> Path:
+    """The settings (and source hash) the tables of one instance were made with."""
+    return directory / f"seed{seed}" / "settings.json"
+
+
+def _write_json(path: Path, value: dict) -> None:
+    temporary = path.with_suffix(f".{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n")
+    temporary.replace(path)
+
+
 def read_tables(directory: Path, table: str) -> list[dict]:
-    """``table`` (``runs``, ``histories``, ...) of every instance of a study."""
+    """``table`` (``runs``, ``histories``, ...) of every instance of a study.
+
+    Every instance must carry the study's settings and source hash
+    (``seed<k>/settings.json`` equal to ``settings.json``): tables of
+    incompatible experiments are never aggregated together.
+    """
+    study = directory / "settings.json"
+    expected = json.loads(study.read_text()) if study.exists() else None
     rows = []
     for path in sorted(directory.glob(f"seed*/{table}.csv")):
+        own = path.parent / "settings.json"
+        if (
+            expected is None
+            or not own.exists()
+            or json.loads(own.read_text()) != expected
+        ):
+            raise SystemExit(
+                f"{path.parent} was not made with the settings and sources of "
+                f"{study}; refusing to aggregate incompatible experiments"
+            )
         rows.extend(_read(path))
     return rows
 
@@ -1199,26 +1278,33 @@ def main(argv: list[str] | None = None) -> Path:
         sigma_limit=heuristics.sigma_limit(args.theta),
         source_sha256=source_hash(),
     )
-    if args.force:
-        for seed in args.seeds:
-            for path in seed_paths(directory, seed).values():
-                path.unlink(missing_ok=True)
-        settings_path.unlink(missing_ok=True)
+    # One study is one set of settings and sources, for all of its seeds:
+    # --force reruns seeds of the same study, never changes the study.
     if settings_path.exists():
         if json.loads(settings_path.read_text()) != settings:
             raise SystemExit(
                 f"{directory} holds a study with other settings or sources; "
-                "use another --name or --force"
+                "use another --name (or delete the directory): --force only "
+                "reruns seeds of an unchanged study"
             )
     else:
         # Tasks of one study (one per seed) may start together: write the
         # same content atomically.
-        temporary = settings_path.with_suffix(f".{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(settings, indent=2) + "\n")
-        temporary.replace(settings_path)
+        _write_json(settings_path, settings)
+    if args.force:
+        for seed in args.seeds:
+            for path in seed_paths(directory, seed).values():
+                path.unlink(missing_ok=True)
+            seed_settings(directory, seed).unlink(missing_ok=True)
     for seed in args.seeds:
         paths = seed_paths(directory, seed)
         paths["runs"].parent.mkdir(exist_ok=True)
+        # The provenance of this instance's tables, checked before aggregation.
+        own = seed_settings(directory, seed)
+        if own.exists() and json.loads(own.read_text()) != settings:
+            raise SystemExit(f"{own.parent} holds results of other settings")
+        if not own.exists():
+            _write_json(own, settings)
         done = {(int(r["seed"]), r["label"]) for r in _read(paths["runs"])}
         stored = {int(r["seed"]): r for r in _read(paths["parameters"])}
         if seed in stored:

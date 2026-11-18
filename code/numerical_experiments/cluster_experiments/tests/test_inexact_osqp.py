@@ -974,3 +974,77 @@ def test_check_cost_includes_forming_the_iterate(small, monkeypatch):
     )
     c_in, c_test = runner.calibrate(small["qp"], args, 1.0, 0.5)
     assert c_test >= 0.02 and c_in < 0.02
+
+
+def _tiny(tmp_path, *extra):
+    return [
+        "--allow-local",
+        "--rows",
+        "200",
+        "--cols",
+        "100",
+        "--groups",
+        "exact",
+        "--calibration-repetitions",
+        "2",
+        "--results-dir",
+        str(tmp_path),
+        "--name",
+        "tiny",
+        *extra,
+    ]
+
+
+def _spoil_reference(monkeypatch, bad_calls):
+    """``ground_truth`` returns a non-optimal point on the given calls."""
+    from studies.problems import Instance
+
+    original = Instance.ground_truth
+    calls = [0]
+
+    def spoiled(self, settings, smoothness=None):
+        truth = original(self, settings, smoothness)
+        calls[0] += 1
+        if calls[0] in bad_calls:
+            truth.x = truth.x.copy()
+            truth.x[0] += 1e-3  # a LASSO point that is not optimal
+        return truth
+
+    monkeypatch.setattr(Instance, "ground_truth", spoiled)
+    return calls
+
+
+def test_an_inaccurate_reference_is_retried_then_refused(tmp_path, monkeypatch):
+    calls = _spoil_reference(monkeypatch, bad_calls={1, 2})
+    with pytest.raises(SystemExit, match="fails validation"):
+        runner.main(_tiny(tmp_path))
+    assert calls[0] == 2  # retried once
+    assert runner.read_tables(tmp_path / "tiny", "runs") == []  # nothing written
+
+
+def test_a_retried_reference_is_validated_and_recorded(tmp_path, monkeypatch):
+    _spoil_reference(monkeypatch, bad_calls={1})
+    directory = runner.main(_tiny(tmp_path))
+    (parameters,) = runner.read_tables(directory, "parameters")
+    assert parameters["truth_retried"] == "True"
+    assert float(parameters["truth_kkt_primal"]) <= runner.REFERENCE_FACTOR * 1e-8
+
+
+def test_partial_force_never_mixes_studies(tmp_path):
+    directory = runner.main(_tiny(tmp_path, "--seeds", "0", "1"))
+    seed1 = (directory / "seed1" / "runs.csv").read_text()
+    # Same settings: --force reruns seed 0 alone and leaves seed 1 as it was.
+    runner.main(_tiny(tmp_path, "--seeds", "0", "--force"))
+    assert (directory / "seed1" / "runs.csv").read_text() == seed1
+    assert {r["seed"] for r in runner.read_tables(directory, "runs")} == {"0", "1"}
+    # Other settings: refused even with --force, nothing deleted.
+    with pytest.raises(SystemExit, match="another --name"):
+        runner.main(_tiny(tmp_path, "--seeds", "0", "--force", "--eps", "1e-6"))
+    assert (directory / "seed0" / "runs.csv").exists()
+    # Tables made with other settings are never aggregated with the study's.
+    own = directory / "seed1" / "settings.json"
+    changed = json.loads(own.read_text())
+    changed["eps"] = 1e-6
+    own.write_text(json.dumps(changed))
+    with pytest.raises(SystemExit, match="incompatible"):
+        runner.read_tables(directory, "runs")
