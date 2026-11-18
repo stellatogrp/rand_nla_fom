@@ -499,7 +499,7 @@ class _Setup:
         )
 
 
-@pytest.mark.parametrize("kind", ["default", "fixed"])
+@pytest.mark.parametrize("kind", ["default", "untouched", "fixed"])
 def test_osqp_rows_meet_the_common_certificate(small, kind):
     args = runner.build_parser().parse_args(["--eps", "1e-10", "--time-limit", "60"])
     config = dict(osqp=kind, rho=1.0, tau=0.5, heuristic_seconds=0.25)
@@ -635,6 +635,7 @@ def test_heuristic_seconds_charge_every_heuristic_parameter():
     cost = {c["label"]: c["heuristic_seconds"] for c in runner.configurations(args, p)}
     pair = 1.0 + 0.01
     assert cost["grid_rho1_tau1"] == 0.0 and cost["osqp"] == 0.0
+    assert cost["osqp_untouched"] == 0.0
     for label in ("exact", "osqp_fixed", "rho_tau_oracle", "sigma0.1", "stride1"):
         assert math.isclose(cost[label], pair)
     assert math.isclose(cost["rho_tau_pilot"], 1.0 + 2.0 + 0.02)
@@ -1194,6 +1195,46 @@ def test_a_runs_row_cut_short_is_redone_not_taken_as_a_result(tmp_path, capsys):
     assert "incomplete rows skipped" not in capsys.readouterr().err
 
 
+def test_a_study_runs_every_osqp_row_at_a_cadence_that_does_not_divide_50(tmp_path):
+    directory = runner.main(
+        _tiny(tmp_path, "--groups", "exact", "osqp", "--kkt-every", "20")
+    )
+    rows = {r["label"]: r for r in runner.read_tables(directory, "runs")}
+    assert {"osqp", "osqp_untouched", "osqp_fixed"} <= set(rows)
+    for label in ("osqp", "osqp_untouched", "osqp_fixed"):
+        assert rows[label]["converged"] == "True", rows[label]["stopped_by"]
+
+
+def test_a_table_from_before_the_later_columns_is_read_not_skipped(tmp_path, capsys):
+    """An earlier schema lacks columns; a truncated line lacks values."""
+    import csv
+
+    arguments = _tiny(tmp_path, "--groups", "exact", "sigma", "--sigmas", "0.1")
+    directory = runner.main(arguments)
+    runs_path = directory / "seed0" / "runs.csv"
+    with runs_path.open() as handle:
+        rows = list(csv.DictReader(handle))
+    later = runner.LATER_FIELDS["runs"]
+    earlier = [f for f in runner.table_fields("runs") if f not in later]
+    with runs_path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=earlier, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    read = runner.read_tables(directory, "runs")
+    assert {r["label"] for r in read} == {r["label"] for r in rows}
+    assert all(runner.complete(r, "runs") for r in read)
+    assert "incomplete rows skipped" not in capsys.readouterr().err
+    # In the earlier schema too, a line cut short is still incomplete ...
+    lines = runs_path.read_text().splitlines(keepends=True)
+    runs_path.write_text("".join(lines[:-1]) + ",".join(lines[-1].split(",")[:6]))
+    assert len(runner.read_tables(directory, "runs")) == len(rows) - 1
+    assert "incomplete rows skipped" in capsys.readouterr().err
+    # ... and so is a current-schema line that lacks a later column's value.
+    full = dict(rows[0], **{f: "" for f in later})
+    assert runner.complete(full, "runs")
+    assert not runner.complete(dict(full, osqp_own_stop=None), "runs")
+
+
 def test_diverged_replays_are_reported_unavailable_not_passed(capsys, tmp_path):
     from inexact_osqp import summarize
 
@@ -1483,34 +1524,225 @@ def test_osqp_stops_at_its_first_common_pass_up_to_the_cadence():
     assert row["outer_iterations"] == math.ceil(first / cadence) * cadence
 
 
-def test_chunked_default_osqp_is_one_uninterrupted_call(small):
+def _osqp_model(qp, options):
     import osqp
     import scipy.sparse as sp
 
-    qp = small["qp"]
+    P, q, A, lower, upper = qp.osqp_data()
+    model = osqp.OSQP()
+    model.setup(
+        P=sp.triu(P, format="csc"),
+        q=q,
+        A=A,
+        l=lower,
+        u=upper,
+        **dict(options, time_limit=1e6),
+    )
+    return model
+
+
+def _lasso(seed, m, d, scale):
+    import scipy.sparse as sp
+
+    rng = np.random.default_rng(seed)
+    D = rng.standard_normal((m, d)) / scale
+    b = rng.standard_normal(m)
+    return LassoQP(sp.csr_matrix(D), b, 0.01 * np.abs(D.T @ b).max())
+
+
+@pytest.mark.parametrize("cadence", [1, 7, 20, 25, 50, 75, 100])
+@pytest.mark.parametrize("interval", [0, 50])
+def test_osqp_chunks_end_at_every_test_and_every_rho_step(cadence, interval):
+    budget, done, ends = 600, 0, []
+    while done < budget:
+        size = runner.osqp_chunk(done, cadence, interval, budget - done)
+        assert size >= 1 and (not interval or size <= interval)
+        done += size
+        ends.append(done)
+    wanted = {k for k in range(1, budget + 1) if k % cadence == 0}
+    if interval:
+        wanted |= {k for k in range(1, budget + 1) if k % interval == 0}
+    assert set(ends) == wanted | {budget}
+
+
+def test_osqp_ignores_schedule_changes_after_setup():
+    """Why ``run_osqp`` takes OSQP's ``rho`` step itself between chunks."""
+    qp = _review_qp()
+    options = dict(eps_abs=1e-8, eps_rel=0.0, check_termination=0, max_iter=300)
+    model = _osqp_model(qp, options)
+    model.update_settings(adaptive_rho_interval=25)
+    assert model.settings.adaptive_rho_interval == 25  # the Python side only
+    assert model._solver.get_settings().adaptive_rho_interval == 50
+    changed = model.solve(raise_error=False)
+    default = _osqp_model(qp, options).solve(raise_error=False)
+    assert np.array_equal(changed.x, default.x)
+
+
+def _uninterrupted(qp, options, iterations):
+    model = _osqp_model(qp, dict(options, max_iter=iterations))
+    return model, model.solve(raise_error=False)
+
+
+def test_chunked_default_osqp_is_one_uninterrupted_call():
+    """OSQP's own adaptive-rho schedule (every 50 iterations) survives chunks."""
+    qp = _review_qp()
     args = runner.build_parser().parse_args([])
     options = runner.osqp_options(args, dict(osqp="default"))
-    P, q, A, lower, upper = qp.osqp_data()
-
-    def iterate(chunks):
-        model = osqp.OSQP()
-        model.setup(
-            P=sp.triu(P, format="csc"),
-            q=q,
-            A=A,
-            l=lower,
-            u=upper,
-            **dict(options, max_iter=chunks[0]),
-        )
-        result = model.solve(raise_error=False)
-        for size in chunks[1:]:
-            model.update_settings(max_iter=size)
-            result = model.solve(raise_error=False)
-        return result.x
-
+    assert "adaptive_rho_interval" not in options  # OSQP's default schedule
     cadence = args.kkt_every
-    whole = iterate([8 * cadence])
-    assert np.array_equal(whole, iterate([cadence] * 8))
+    model = _osqp_model(qp, options)
+    live = model._solver.get_settings()
+    assert (live.adaptive_rho, live.adaptive_rho_interval) == (1, 50)
+    steps = 0
+    for k in range(1, 13):
+        model.update_settings(max_iter=cadence)
+        result = model.solve(raise_error=False)
+        if k * cadence % 50 == 0:
+            steps += runner.osqp_adapt(model, result.info.rho_estimate)
+    whole_model, whole = _uninterrupted(qp, options, 12 * cadence)
+    assert whole.info.rho_updates >= 1  # the schedule matters here
+    assert np.array_equal(result.x, whole.x) and np.array_equal(result.y, whole.y)
+    assert result.info.rho_updates == 0 and steps == whole.info.rho_updates
+    rho = model._solver.get_settings().rho
+    assert rho == whole_model._solver.get_settings().rho
+
+
+@pytest.mark.parametrize("cadence", [25, 20, 75])
+def test_osqp_row_stops_where_osqps_uninterrupted_call_first_passes(cadence):
+    """At any cadence, with OSQP's rho steps inside and between chunks."""
+    qp, eps = _review_qp(), 1e-8
+    args = runner.build_parser().parse_args(
+        ["--eps", str(eps), "--time-limit", "60", "--kkt-every", str(cadence)]
+    )
+    options = runner.osqp_options(args, dict(osqp="default"))
+    first = None
+    for k in range(1, 60):
+        _, result = _uninterrupted(qp, options, k * cadence)
+        if max(qp.kkt_residuals(result.x, result.y)) <= eps:
+            first = k * cadence
+            break
+    assert first is not None and result.info.rho_updates >= 1
+    config = dict(osqp="default", heuristic_seconds=0.0)
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp"))
+    assert row["converged"] and row["outer_iterations"] == first
+    # The same iterate as the uninterrupted call's, adaptations included.
+    assert (row["dual_residual"], row["primal_residual"]) == qp.kkt_residuals(
+        result.x, result.y
+    )
+    assert row["osqp_rho_updates"] >= 1 and row["osqp_own_stop"] == ""
+
+
+def test_the_deadline_holds_after_a_rho_step(monkeypatch):
+    """A refactorization between chunks that spends the budget ends the run."""
+    qp = _review_qp()
+    now = [0.0]
+    monkeypatch.setattr(runner.time, "perf_counter", lambda: now[0])
+    real = runner.osqp_adapt
+
+    def slow(model, estimate):
+        now[0] += 100.0  # longer than the whole budget
+        return real(model, estimate)
+
+    monkeypatch.setattr(runner, "osqp_adapt", slow)
+    args = runner.build_parser().parse_args(["--eps", "1e-8", "--time-limit", "60"])
+    config = dict(osqp="default", heuristic_seconds=0.0)
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp"))
+    # The first step is at OSQP's 50th iteration; no chunk runs after it.
+    assert row["stopped_by"] == "time_limit" and not row["converged"]
+    assert row["outer_iterations"] == 50 and row["seconds"] >= 60
+
+
+def test_a_rho_step_is_not_charged_twice_against_osqps_limit(monkeypatch):
+    """OSQP charges the refactorization since its last call to the next call.
+
+    After each step that changes ``rho``, a fake clock leaves three quarters
+    of that step's own (real) time in the budget: more than the step left of
+    it before, less than all.  Charged twice, the next call would stop at
+    once on OSQP's own time limit; charged once, the run goes on.
+    """
+    qp = _lasso(2, 800, 400, 1.0)
+    now = [0.0]
+    monkeypatch.setattr(runner.time, "perf_counter", lambda: now[0])
+    real, steps = runner.osqp_adapt, []
+
+    def costly(model, estimate):
+        changed = real(model, estimate)
+        if changed:
+            spent = float(model._solver.info.update_time)
+            assert spent > 0.0
+            steps.append(spent)
+            now[0] = 60.0 - 0.75 * spent
+        return changed
+
+    monkeypatch.setattr(runner, "osqp_adapt", costly)
+    args = runner.build_parser().parse_args(["--eps", "1e-6", "--time-limit", "60"])
+    config = dict(osqp="default", heuristic_seconds=0.0)
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp"))
+    assert steps, "no rho step changed rho: the test needs one"
+    assert row["converged"], row["stopped_by"]
+
+
+def test_untouched_osqp_converging_at_its_own_stop_is_osqps_own_call():
+    qp, eps = _review_qp(), 1e-8
+    args = runner.build_parser().parse_args(["--eps", str(eps), "--time-limit", "60"])
+    options = runner.osqp_options(args, dict(osqp="untouched"))
+    # Nothing of OSQP's own iteration or stopping rule is overridden.
+    assert set(options) == {"eps_abs", "eps_rel", "max_iter", "time_limit", "verbose"}
+    model = _osqp_model(qp, options)
+    own = model.solve(raise_error=False)
+    assert own.info.status == "solved"
+    assert max(qp.kkt_residuals(own.x, own.y)) <= eps
+    config = dict(osqp="untouched", heuristic_seconds=0.0)
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp_untouched"))
+    assert row["converged"] and row["osqp_rounds"] == 1
+    assert row["outer_iterations"] == row["osqp_own_stop"] == own.info.iter
+    assert (row["dual_residual"], row["primal_residual"]) == qp.kkt_residuals(
+        own.x, own.y
+    )
+    assert row["osqp_rho_updates"] == own.info.rho_updates
+    assert row["rho"] == model._solver.get_settings().rho
+
+
+@pytest.mark.parametrize("cadence", [25, 20, 75])
+def test_untouched_osqp_resumes_as_one_more_call_when_its_stop_fails(cadence):
+    """OSQP's own infinity-norm stop at eps = 1e-11 misses the common test."""
+    qp, eps = _lasso(2, 200, 100, 1.0), 1e-11
+    args = runner.build_parser().parse_args(
+        ["--eps", str(eps), "--time-limit", "60", "--kkt-every", str(cadence)]
+    )
+    options = runner.osqp_options(args, dict(osqp="untouched"))
+    model = _osqp_model(qp, options)
+    own = model.solve(raise_error=False)
+    assert own.info.status == "solved"
+    assert max(qp.kkt_residuals(own.x, own.y)) > eps
+    # The reference: OSQP's own call, then one more call from its iterate
+    # with its own test off, of k * cadence iterations; the first k that
+    # passes the common test.
+    first = None
+    for k in range(1, 40):
+        model = _osqp_model(qp, options)
+        model.solve(raise_error=False)
+        model.update_settings(check_termination=0, max_iter=k * cadence)
+        result = model.solve(raise_error=False)
+        if max(qp.kkt_residuals(result.x, result.y)) <= eps:
+            first = k
+            break
+    assert first is not None
+    # The resumed call adapts rho on the way (every 50 of its iterations).
+    assert first * cadence > 50 and result.info.rho_updates > own.info.rho_updates
+    config = dict(osqp="untouched", heuristic_seconds=0.0)
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp_untouched"))
+    assert row["converged"] and row["osqp_own_stop"] == own.info.iter
+    assert row["outer_iterations"] == own.info.iter + first * cadence
+    # OSQP's own call, then a call per chunk: to each test and each rho step.
+    done, chunks = 0, 0
+    while done < first * cadence:
+        done += runner.osqp_chunk(done, cadence, 50, first * cadence - done)
+        chunks += 1
+    assert row["osqp_rounds"] == 1 + chunks
+    assert (row["dual_residual"], row["primal_residual"]) == qp.kkt_residuals(
+        result.x, result.y
+    )
 
 
 def test_inexact_runs_stop_within_the_cadence_of_their_first_pass(small):

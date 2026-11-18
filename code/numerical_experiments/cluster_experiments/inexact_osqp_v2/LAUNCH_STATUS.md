@@ -42,35 +42,89 @@ shared the machine, so their times are a check of the code, not data.
 - All jointly, `(1, 0.359, 0.019, 3)`: 0.22 s, 0.29 times the near-exact
   solve (0.76 s, 968 inner iterations, 80 outer); 0.59 times with the
   selection (0.26 s) charged; within 3% of the fastest inexact run.
-- OSQP, setup included: 850 iterations and 315 s (`osqp`), 100 iterations
-  and 171 s (`osqp_fixed`, of which 163 s is the setup).
+- OSQP, setup included: 850 iterations and 315 s (`osqp`, with the
+  adaptive-`rho` interval of 25 that the next section replaces), 100
+  iterations and 171 s (`osqp_fixed`, of which 163 s is the setup).
 
 ### OSQP's adaptive `rho` under the common cadence (found after the review)
 
-The reviewed protocol runs OSQP in chunks of 25 iterations, so that the
-common test sees every 25th iterate, and fixes OSQP's adaptive-`rho`
-interval at 25: OSQP's default derives the interval from the measured setup
-time (so the iteration differs from run to run) and restarts its count at
-each call, so a longer interval would never fire inside a chunk. A probe on
-the same instance and machine (script outside the repository, not part of
-the campaign) separates the costs; OSQP's `info.rho_updates` is cumulative
-across calls:
+The reviewed protocol ran OSQP in chunks of 25 iterations, so that the
+common test sees every 25th iterate, with OSQP's adaptive-`rho` interval set
+to 25 at setup (OSQP counts the interval from 1 in every call, so its
+default of 50 would never fire inside a chunk of 25). A probe on the same
+instance and machine (script outside the repository; OSQP's
+`info.rho_updates` is cumulative across calls) separated the costs:
 
 | OSQP variant | Iterations | Refactorizations | Setup | Solve | Common KKT test at the stop |
 | --- | --- | --- | --- | --- | --- |
-| interval 25, chunks of 25 (the campaign's `osqp`) | 850 | 2 | 82.2 s | 232.6 s | passes: (1.1e-11, 7.4e-9) |
-| time-based interval, one call, its own infinity-norm test every 25 | 675 | 1 | 82.4 s | 136.7 s | fails: (9.1e-12, 3.3e-8) |
+| interval 25, chunks of 25 (the reviewed `osqp`) | 850 | 2 | 82.2 s | 232.6 s | passes: (1.1e-11, 7.4e-9) |
+| OSQP's defaults, one call, its own infinity-norm test every 25 | 675 | 1 | 82.4 s | 136.7 s | fails: (9.1e-12, 3.3e-8) |
 
-Each refactorization costs about one setup (83 to 84 s, against 2.0 s per 25
-iterations). OSQP with its defaults had made one fewer by its own stop, at
-219 s, where it does not yet pass the common test; how much longer it needs
-to pass is not measured (the `v1` run of the same configuration stopped
-after 750 iterations, the time-based interval being nondeterministic). So
-the campaign's `osqp` time can overstate OSQP with its defaults by up to one
-factorization here, at most 315 / 219 = 1.44 times. Every inexact run is
-faster than either by more than two orders of magnitude, and at the full
-size OSQP's setup fails, so no conclusion changes; a table that quotes the
-`osqp` time should say so.
+Each refactorization costs about one setup (83 to 84 s, against 2.0 s per
+25 iterations), so the interval of 25 cost OSQP one more of them by
+iteration 675. A first reading of this result was wrong in two ways,
+corrected here. OSQP 1.1.3's default adaptive `rho` is iteration-based
+(`adaptive_rho = 1`, every 50 iterations, whatever `check_termination`), not
+time-based, so its iteration is deterministic; and the `v1` run (750
+iterations) is not the same configuration, since `v1` asked OSQP for
+`eps_abs = 0.1 eps`. So the interval of 25 was a departure from OSQP's
+default without a reason.
+
+At the user's request (2026-11-18) the OSQP rows changed:
+
+- `osqp` now runs OSQP's own schedule. OSQP ignores a change of the mode or
+  the interval after setup (tested: the Python-side settings change, the
+  solver's do not), but it accepts a new `rho` between calls; so the run
+  keeps OSQP's settings, ends its chunks at every common test and every
+  50th iteration (`osqp_chunk`, any `--kkt-every`), and after a chunk
+  shorter than 50 that ends at a step takes OSQP's step itself
+  (`osqp_adapt`: the solver's estimate when beyond its tolerance of the
+  solver's current `rho`, on the clock, with the deadline checked after it;
+  OSQP charges that refactorization to its next call's time limit too, so
+  the limit given is the time left plus OSQP's `update_time`). The chunked
+  run is bit for bit one uninterrupted call, adaptations included (tested on
+  three designs and two lengths in a probe, and at cadences 20, 25, and 75
+  in `test_osqp_row_stops_where_osqps_uninterrupted_call_first_passes`).
+  Tables written before the two new columns below still read as complete
+  (`LATER_FIELDS`).
+- `osqp_untouched` is new: nothing of OSQP is changed but the tolerance
+  (`eps_abs = eps`, `eps_rel = 0`) and the shared budgets. Its own call
+  stops at its own test (`osqp_own_stop`); if the common test fails there,
+  OSQP is resumed from its iterate as one more call with its own test off,
+  in the same chunks, until the common test passes (tested against that
+  call, through a `rho` update in the resumed call).
+- `osqp_rho_updates` counts the refactorizations of every OSQP row, and
+  `rho` reports the solver's `rho` at the stop.
+
+The three rows with this code on the same instance (seed 0, 10,000 x 5,000,
+`eps = 1e-8`, one BLAS thread, `results/inexact_osqp_osqprows/`, not
+synced), next to the near-exact inexact run (0.50 s, 80 outer iterations):
+
+| Row | Iterations | `rho` updates | Setup | Solve | `seconds` | Note |
+| --- | --- | --- | --- | --- | --- | --- |
+| `osqp` | 725 | 1 | 54.7 s | 93.4 s | 148.1 s | OSQP's default iteration, stopped by the common test |
+| `osqp_untouched` | 725 | 1 | 55.7 s | 93.3 s | 149.1 s | its own stop at 675 fails the common test; resumed for 50 |
+| `osqp_fixed` | 100 | 0 | 111.1 s | 5.3 s | 116.5 s | heuristic pair, scalar `rho`, unscaled |
+
+Both default rows end on the same iterate (no `rho` update fell between 675
+and 725). The review's fixes below came after this run and do not change
+it: at the cadence of 25 the chunks are the same (25 divides 50), and the
+run ended far from its time limit.
+
+The user asked for the Codex review to be rerun on these changes. Round 21
+found that OSQP charges a between-call refactorization to its next call's
+time limit, so the limit given after a `rho` step was short by that time
+(fixed: the limit is the time left plus OSQP's `update_time`; a test with a
+step costing more than half of the time left fails without the fix), and
+that the two new columns made earlier tables read as truncated (fixed:
+`LATER_FIELDS`, tested both ways). Round 22 found that a `--kkt-every` that
+neither divides nor is a multiple of 50 aborted the study after the setup
+(fixed: `osqp_chunk` ends chunks at every test and every step; any cadence,
+tested at 20, 25, and 75 against one uninterrupted call, and a whole study
+at 20). Round 23 approved with no material findings (2026-11-18). The setups took about two thirds of this morning's (54.7 s
+against 82.2 s for the same factorization): timings on this workstation
+vary between sessions by that much, which is why time ratios are taken only
+within one timing environment.
 
 The same probes show that OSQP's factorization time depends on the values,
 not only on the sparsity pattern: at the heuristic's pair (`rho = 1`,

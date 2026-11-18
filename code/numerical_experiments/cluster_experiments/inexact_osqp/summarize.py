@@ -431,7 +431,7 @@ def heuristic_rows(rows: list[dict]) -> list[dict]:
         for name in ("all_oracle", "all_pilot"):
             if name in runs:
                 out.append(_compare(study, seed, name, "inexact", runs[name], inexact))
-                for other in ("exact", "osqp", "osqp_fixed"):
+                for other in ("exact", "osqp", "osqp_untouched", "osqp_fixed"):
                     if other in runs:
                         out.append(
                             _compare(

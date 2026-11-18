@@ -19,6 +19,14 @@ sizing only; the measurement rules changed (`../inexact_osqp/README.md`,
   inside each stride; the deadline checked inside strides and before any
   acceptance); OSQP at the heuristic pair runs the paper's scalar-`rho`
   iteration (`osqp_fixed`, tested against it);
+- three OSQP rows where OSQP runs: `osqp`, OSQP's default iteration (its
+  adaptive `rho` every 50 iterations included, reproduced exactly across
+  the chunks) stopped by the common test; `osqp_untouched`, OSQP with
+  nothing changed but the tolerance and the budgets, stopping on its own
+  test first and resumed only if that stop fails the common test; and
+  `osqp_fixed`. The untouched row and OSQP's own schedule in `osqp` were
+  added on 2026-11-18 after the review had cleared, at the user's request
+  (`LAUNCH_STATUS.md`), and reviewed again;
 - parameter-selection time charged to every run that uses a heuristic's
   output (`||D||`, searches, `sigma*`, calibration of `c_in` and of
   `c_test` including forming the iterate, the pilot run);

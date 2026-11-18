@@ -108,9 +108,27 @@ proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
   by more than the cadence: an inexact run at every 25th accepted pair and
   at every pass of the paper's terminal test (one product each,
   `kkt_tests`); OSQP every 25 iterations, run in chunks that continue from
-  its own iterate, with its own infinity-norm termination off and its
-  adaptive-`rho` interval fixed at 25 (so the chunked trajectory is exactly
-  one uninterrupted call's, tested; `osqp_rounds` counts the chunks). The
+  its own iterate with its own infinity-norm termination off. OSQP 1.1
+  adapts `rho` every 50 iterations of a call (counted from 1 in each call;
+  the interval cannot be changed after setup), so the chunks also end at
+  those steps (`osqp_chunk`; any cadence works), and after a chunk shorter
+  than 50 that ends at one the run takes OSQP's own step (`osqp_adapt`:
+  its `rho` estimate, when beyond its tolerance of the current `rho`, with
+  the refactorization on the clock once: OSQP also charges it to its next
+  call's time limit, so that limit is the time left plus OSQP's
+  `update_time`, tested). The chunked trajectory is exactly one
+  uninterrupted call's, adaptations included (tested bit for bit);
+  `osqp_rounds` counts the calls and `osqp_rho_updates` the
+  refactorizations.
+- **OSQP untouched, too.** `osqp_untouched` changes nothing of OSQP but the
+  tolerance (`eps_abs = eps`, `eps_rel = 0`) and the shared budgets: one
+  call with its own infinity-norm test every 25 iterations, which decides
+  its first stop (`osqp_own_stop`). If the common test passes there, that
+  is the run; if not, OSQP is resumed from its iterate as one more call
+  with its own test off, in the same chunks, until the common test passes
+  (tested against that call). It differs from `osqp` only after OSQP's own
+  stop (the resumed call counts its adaptations from its own start) and
+  may stop later than the first common pass, as OSQP itself would. The
   terminal test alone does not imply the target (with `nu` outside the
   normal cone the KKT residual can be `rho` times larger): when it passes
   and the KKT test does not, the run goes on with a tighter `delta`
@@ -179,5 +197,7 @@ the grid). `plots.inexact_osqp` draws `rho_tau` and `sweeps` per study and an
 `overview`.
 
 On Della a campaign is a list of tasks, one study and one seed per line
-(`inexact_osqp_v1/studies.txt`), run as a Slurm array by
-`slurm/inexact_osqp.slurm`; see `inexact_osqp_v1/README.md`.
+(`inexact_osqp_v2/studies.txt`), run as a Slurm array by
+`slurm/inexact_osqp.slurm`; see `inexact_osqp_v2/README.md` (the
+campaign with the reviewed code; `inexact_osqp_v1/` piloted the code before
+the review).

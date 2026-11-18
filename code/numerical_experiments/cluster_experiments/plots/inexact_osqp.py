@@ -49,6 +49,7 @@ from plots import style
 nan = float("nan")
 COMPARED = (
     ("osqp", "OSQP (direct)"),
+    ("osqp_untouched", "OSQP (direct), its own stop first"),
     ("osqp_fixed", "OSQP (direct), fixed pair"),
     ("best_grid", "Best grid pair"),
     ("rho_tau_oracle", r"$(\rho,\tau)$ heuristic, reference distance"),

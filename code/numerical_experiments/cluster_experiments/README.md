@@ -52,10 +52,11 @@ the paper (`sec:osqp`): OSQP's iteration reordered so that the quadratic
 rescaled KKT system or GMRES, CG, or Nystrom-PCG on its Schur complement,
 and the heuristics for `(rho, tau)`, `sigma`, and the stride. It runs on the
 LASSO instances of `studies_v1`/`studies_v2` (built by `studies/problems.py`),
-on which OSQP's own direct solve fails to factorize. `inexact_osqp_v1/` is
-its first campaign (`slurm/inexact_osqp.slurm`, results in
-`results/inexact_osqp_v1/`, tables from `inexact_osqp.summarize`, figures
-from `plots.inexact_osqp`).
+on which OSQP's own direct solve fails to factorize. `inexact_osqp_v2/` is
+its campaign with the reviewed measurements (`slurm/inexact_osqp.slurm`,
+results in `results/inexact_osqp_v2/`, tables from `inexact_osqp.summarize`,
+figures from `plots.inexact_osqp`); `inexact_osqp_v1/` piloted the code
+before the review.
 
 ## Results layout
 

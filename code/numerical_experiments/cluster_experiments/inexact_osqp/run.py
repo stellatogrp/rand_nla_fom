@@ -9,6 +9,7 @@ solver, the relaxation ``theta``, the tolerance ``eps``, and a list of seeds
 | --- | --- | --- | --- |
 | ``exact`` (``exact``) | oracle | near-exact solve | 1 |
 | ``osqp`` (``osqp``) | OSQP's own, adaptive and scaled | direct | |
+| ``osqp_untouched`` (``osqp``) | OSQP's own; its own stop first | direct | |
 | ``osqp_fixed`` (``osqp``) | oracle, fixed, unscaled | direct | |
 | ``grid_rho<r>_tau<t>`` (``grid``) | the grid | grid sigma | 1 |
 | ``rho_tau_oracle`` (``rho_tau``) | oracle | grid sigma | 1 |
@@ -47,10 +48,12 @@ multiplier ``y`` the method certifies, ``||Px + q + A'y|| <= eps`` and
 ``||Ax - Pi(Ax + y)|| <= eps`` in Euclidean norms, whatever ``rho`` and
 ``tau``).
 Inexact OSQP goes on with a tighter ``delta`` when its terminal test passes
-but the KKT test does not (``tightenings``); the OSQP package rows (direct
-QDLDL solve), which stop on infinity norms, go on from their own iterate with
-a tighter ``eps_abs`` (``run_osqp``).  ``osqp_fixed`` uses one scalar
-``rho`` on every row (``osqp_options``).
+but the KKT test does not (``tightenings``).  The OSQP package rows (direct
+QDLDL solve) run OSQP's iteration in chunks of ``--kkt-every`` iterations
+with the common test after each (``run_osqp``): ``osqp`` from the start,
+with OSQP's own infinity-norm test off; ``osqp_untouched`` only after OSQP
+has stopped itself, by its own test, short of the common one.
+``osqp_fixed`` uses one scalar ``rho`` on every row (``osqp_options``).
 
 Timing.  ``seconds`` is setup-inclusive algorithm time for every method (the
 inner solver's setup, such as the Nystrom sketch; OSQP's factorization),
@@ -184,6 +187,8 @@ RUN_FIELDS = KEY_FIELDS + [
     "total_ratio",
     "osqp_status",
     "osqp_rounds",
+    "osqp_rho_updates",
+    "osqp_own_stop",
     "osqp_eps_abs",
     "error",
     "timing_environment",
@@ -194,6 +199,10 @@ RUN_FIELDS = KEY_FIELDS + [
     "numpy",
     "scipy",
 ]
+# Columns added after tables were first written (2026-11-18, the OSQP rows'
+# diagnostics): a table without them is an earlier schema, not a cut-short
+# append (``complete``).
+LATER_FIELDS = {"runs": ("osqp_rho_updates", "osqp_own_stop")}
 HISTORY_FIELDS = KEY_FIELDS + [
     "k",
     "zeta",
@@ -738,10 +747,10 @@ def configurations(args, p: dict) -> list[dict]:
     ``(rho, tau)`` search for every run at the oracle pair (``exact``,
     ``osqp_fixed``, the sweeps, ``sigma*``, ``s*``), plus ``sigma*``'s own
     time, the calibration behind ``s*``, and the pilot run and its own search
-    and calibration for the pilot rows.  The grid and ``osqp`` use fixed
-    values and are charged nothing.  The reference solution behind the
-    *oracle* distance is not charged: those rows are labeled oracle, and the
-    pilot rows are the practical version.
+    and calibration for the pilot rows.  The grid, ``osqp``, and
+    ``osqp_untouched`` use fixed values and are charged nothing.  The
+    reference solution behind the *oracle* distance is not charged: those
+    rows are labeled oracle, and the pilot rows are the practical version.
     """
     constants = args.solver in solvers.WITH_CONSTANTS
     sigma_g = args.grid_sigma
@@ -757,6 +766,15 @@ def configurations(args, p: dict) -> list[dict]:
         configs.append(
             dict(
                 base, label="osqp", group="osqp", osqp="default", heuristic_seconds=0.0
+            )
+        )
+        configs.append(
+            dict(
+                base,
+                label="osqp_untouched",
+                group="osqp",
+                osqp="untouched",
+                heuristic_seconds=0.0,
             )
         )
         configs.append(dict(base, label="osqp_fixed", group="osqp", osqp="fixed"))
@@ -886,35 +904,42 @@ def provenance() -> dict:
 
 
 def osqp_options(args, config: dict) -> dict:
-    """The settings of an OSQP row (``osqp`` or ``osqp_fixed``).
+    """The settings of an OSQP row (``osqp``, ``osqp_untouched``, ``osqp_fixed``).
 
-    ``osqp_fixed`` is OSQP's iteration at the given ``(rho, tau, theta)``
-    exactly as ``eq:osqp-consensus-updates`` writes it: one scalar ``rho``
-    on every row (``rho_is_vec = False``; OSQP otherwise multiplies ``rho`` by
-    ``10^3`` on equality rows), no adaptation, no scaling.  The tests check
-    its iterates against those updates.  ``osqp`` keeps OSQP's defaults
-    (adaptive ``rho``, Ruiz scaling, ``rho`` vector), except: no polishing;
-    its own termination test off (``check_termination = 0``), since the
-    common KKT test decides, every ``--kkt-every`` iterations
-    (``run_osqp``); and the adaptive-``rho`` interval fixed at that cadence
-    instead of OSQP's time-based default, which makes the iteration
-    reproducible and the same whether it runs in one call or in chunks of
-    ``--kkt-every`` iterations (tested).
+    Every row asks OSQP for the target, ``eps_abs = eps`` and
+    ``eps_rel = 0``, within the shared budgets (``--max-outer`` iterations,
+    ``--time-limit`` seconds, setup-inclusive: OSQP counts its setup against
+    the first solve's limit, and ``run_osqp`` also enforces it itself).
+
+    ``osqp_untouched`` changes nothing else: OSQP's iteration-based adaptive
+    ``rho`` (every 50 iterations in OSQP 1.1), Ruiz scaling, ``rho`` vector,
+    no polishing, and its own infinity-norm termination test every 25
+    iterations, which decides its first stop.  ``osqp`` is the same
+    iteration with OSQP's own test off (``check_termination = 0``): the
+    common KKT test decides, every ``--kkt-every`` iterations, in chunks that
+    reproduce one uninterrupted call, adaptive ``rho`` included
+    (``osqp_chunk``, ``osqp_adapt``, tested).  ``osqp_fixed`` is OSQP's iteration at
+    the given ``(rho, tau, theta)`` exactly as ``eq:osqp-consensus-updates``
+    writes it: one scalar ``rho`` on every row (``rho_is_vec = False``; OSQP
+    otherwise multiplies ``rho`` by ``10^3`` on equality rows), no
+    adaptation, no scaling; the tests check its iterates against those
+    updates.
     """
     options = dict(
         eps_abs=args.eps,
         eps_rel=0.0,
+        time_limit=args.time_limit,
+        verbose=False,
+    )
+    if config["osqp"] == "untouched":
+        options.update(max_iter=args.max_outer)
+        return options
+    options.update(
         # The first chunk too is within the shared outer-iteration budget.
         max_iter=min(args.kkt_every, args.max_outer),
         check_termination=0,
-        # Setup-inclusive, like every run (OSQP counts its setup against the
-        # first solve's limit); run_osqp also enforces it itself.
-        time_limit=args.time_limit,
         polishing=False,
-        verbose=False,
     )
-    if config["osqp"] == "default":
-        options.update(adaptive_rho_interval=args.kkt_every)
     if config["osqp"] == "fixed":
         options.update(
             rho=config["rho"],
@@ -927,18 +952,60 @@ def osqp_options(args, config: dict) -> dict:
     return options
 
 
+def osqp_chunk(done: int, cadence: int, interval: int, left: int) -> int:
+    """The next chunk of an OSQP call that has run ``done`` iterations.
+
+    OSQP 1.1 (mode 1, its default) adapts ``rho`` at the iterations ``i`` of
+    a call with ``i % interval == 0``, counting from 1 in every call, and
+    ignores any change of the mode or the interval after its setup.  The
+    chunk ends at the first of: the next multiple of ``cadence`` (the common
+    test), the next multiple of ``interval`` (``rho``'s step; 0 when OSQP
+    does not adapt), and the budget ``left``.  No chunk crosses a step: one
+    that runs a whole interval ends with OSQP's own step, and after a
+    shorter one that ends at a multiple of the interval ``run_osqp`` takes
+    the step (``osqp_adapt``).  Any positive cadence works.
+    """
+    size = cadence - done % cadence
+    if interval:
+        size = min(size, interval - done % interval)
+    return min(size, left)
+
+
+def osqp_adapt(model, estimate: float) -> bool:
+    """OSQP's adaptive-``rho`` step (``adapt_rho``) between two calls.
+
+    OSQP takes its estimate at the current iterate (``info.rho_estimate``)
+    as the new ``rho`` when it lies beyond ``adaptive_rho_tolerance`` times
+    the current one, and refactors.  The current ``rho`` is the solver's own
+    (``get_settings``; the Python-side ``settings`` keep the setup value).
+    Returns whether ``rho`` changed.
+    """
+    live = model._solver.get_settings()
+    rho, tolerance = float(live.rho), float(live.adaptive_rho_tolerance)
+    if estimate > rho * tolerance or estimate < rho / tolerance:
+        model.update_settings(rho=estimate)
+        return True
+    return False
+
+
 def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     """The OSQP package (direct QDLDL solve) on the same QP.
 
     The common KKT test (``LassoQP.kkt_residuals``) decides when OSQP has
     converged, as for the inexact runs, at a cadence of ``--kkt-every``
     iterations: OSQP runs in chunks of that many iterations, each call
-    continuing from its own iterate (warm start; the trajectory is that of
-    one uninterrupted call, tested), and the test after each chunk stops it
-    at its first pass, so it neither over-solves past the target by more
-    than the cadence nor stops on its own infinity-norm test before it.
-    Every chunk and every test is charged; the reporting columns are
-    computed after the clock stops.  ``osqp_rounds`` counts the chunks.
+    continuing from its own iterate (warm start, its adaptive-``rho``
+    schedule kept by ``osqp_chunk`` and ``osqp_adapt``; the trajectory is that of one
+    uninterrupted call, tested), and the test after each chunk stops it at
+    its first pass, so it neither over-solves past the target by more than
+    the cadence nor stops on its own infinity-norm test before it.
+    ``osqp_untouched`` instead runs OSQP's own call first, which stops at
+    OSQP's own test (``osqp_own_stop``; the common test then decides
+    whether it converged there); if that stop fails the common test, OSQP
+    is resumed from its iterate as one more call with its own test off, in
+    the same chunks (tested against that call).  Every call and every test
+    is charged; the reporting columns are computed after the clock stops.
+    ``osqp_rounds`` counts the calls.
 
     The budget is the one of every run: ``--time-limit`` seconds from the
     start, setup included (an inexact run charges its inner solver's setup
@@ -992,26 +1059,52 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     setup_seconds = time.perf_counter() - started
     deadline = started + args.time_limit
     solve_started = time.perf_counter()
-    eps_abs, iterations, rounds = options["eps_abs"], 0, 0
+    untouched = config["osqp"] == "untouched"
+    # OSQP's adaptive rho as its solver holds it: off (0) or every
+    # ``interval`` iterations of a call (1, its default).
+    live = model._solver.get_settings()
+    mode, interval = int(live.adaptive_rho), int(live.adaptive_rho_interval)
+    if mode == 0:
+        interval = 0
+    elif mode != 1 or interval <= 0:
+        # Not reachable from the command line: osqp_options sets neither.
+        raise ValueError(f"OSQP adaptive_rho mode {mode}, interval {interval}")
+    eps_abs, iterations, rounds, emulated = options["eps_abs"], 0, 0, 0
+    # The iterations before the call the chunks reproduce: 0 for ``osqp``,
+    # OSQP's own stop for ``osqp_untouched`` (its resumption).
+    resumed_at, own_stop = 0, None
     status, stopped_by, result = "", "", None
     x = y = None
+    if not untouched:
+        model.update_settings(
+            max_iter=osqp_chunk(0, args.kkt_every, interval, args.max_outer)
+        )
     while setup_seconds < args.time_limit:
         result = model.solve(raise_error=False)
         rounds += 1
-        iterations += int(result.info.iter)
+        ran = int(result.info.iter)
+        iterations += ran
         status = result.info.status
         x, y = result.x, result.y
+        first = untouched and rounds == 1
+        if first and status == "solved":
+            own_stop = iterations  # OSQP's own infinity-norm test stopped it
         if x is None or not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
             stopped_by = "solver_failed"
             break
-        h_norm, primal_norm = qp.kkt_residuals(x, y)
-        miss = max(h_norm, primal_norm) / args.eps
+        done = iterations - resumed_at
+        # The common test at its cadence, counted from the start of the call
+        # the chunks reproduce; at OSQP's own stop; where the budget ends.
+        tested = first or done % args.kkt_every == 0 or iterations >= args.max_outer
+        if tested:
+            h_norm, primal_norm = qp.kkt_residuals(x, y)
+            miss = max(h_norm, primal_norm) / args.eps
         remaining = deadline - time.perf_counter()
         if remaining < 0.0 or "time limit" in status:
             # Censored like an inexact run that reaches its time limit.
             stopped_by = "time_limit"
             break
-        if miss <= 1.0:
+        if tested and miss <= 1.0:
             stopped_by = "converged"
             break
         if iterations >= args.max_outer:
@@ -1020,9 +1113,30 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         if "infeasible" in status:
             stopped_by = "tolerance_not_met"
             break
+        if first:
+            # OSQP stopped itself short of the common test: resume it, as one
+            # more call from its own iterate with its own test off, in chunks.
+            resumed_at, done = iterations, 0
+            model.update_settings(check_termination=0)
+        elif interval and done % interval == 0 and ran < interval:
+            # The call would take its rho step here (a refactorization when
+            # rho changes), and this chunk was too short to reach it inside
+            # OSQP: on the clock, and the deadline holds after it.
+            emulated += osqp_adapt(model, result.info.rho_estimate)
+            remaining = deadline - time.perf_counter()
+            if remaining < 0.0:
+                stopped_by = "time_limit"
+                break
+        # OSQP charges the time of the updates since its last call (a rho
+        # step's refactorization, ``info.update_time``) against the next
+        # call's limit, and ``remaining`` already excludes that time: give it
+        # back, so that OSQP's own limit is exactly the time left.
+        pending = float(model._solver.info.update_time)
         model.update_settings(
-            time_limit=remaining,
-            max_iter=min(args.kkt_every, args.max_outer - iterations),
+            time_limit=remaining + pending,
+            max_iter=osqp_chunk(
+                done, args.kkt_every, interval, args.max_outer - iterations
+            ),
         )
     else:
         stopped_by = "time_limit"  # the setup alone spent the budget
@@ -1038,15 +1152,16 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         solve_seconds=solve_seconds,
         seconds=setup_seconds + solve_seconds,
         total_seconds=setup_seconds + solve_seconds + config["heuristic_seconds"],
-        rho=(
-            result.info.rho_estimate
-            if config["osqp"] == "default" and result is not None
-            else config["rho"]
-            if config["osqp"] == "fixed"
-            else options.get("rho", 0.1)
-        ),
+        # The rho in use at the stop (the solver's own, after adaptation).
+        rho=float(model._solver.get_settings().rho),
         osqp_status=status,
         osqp_rounds=rounds,
+        # Refactorizations for a new rho: OSQP's own (cumulative over calls)
+        # and the steps taken between chunks.
+        osqp_rho_updates=(
+            (int(result.info.rho_updates) if result is not None else 0) + emulated
+        ),
+        osqp_own_stop="" if own_stop is None else own_stop,
         osqp_eps_abs=eps_abs,
     )
     return row, []
@@ -1303,12 +1418,19 @@ def table_fields(table: str) -> list[str]:
 def complete(row: dict, table: str) -> bool:
     """Whether a row was written in full (an append cut short leaves fields out).
 
-    ``csv.DictReader`` gives ``None`` for the fields a short line lacks; the
-    key fields must be present, and a ``runs`` row must say whether it
-    converged.
+    ``csv.DictReader`` gives ``None`` for the fields of its header that a
+    short line lacks; the key fields must be present, and a ``runs`` row must
+    say whether it converged.  A table written before a column of
+    ``LATER_FIELDS`` existed has no such column in its header (the key is
+    absent, not ``None``): its rows are complete and read that column as
+    unavailable.
     """
-    if any(row.get(field) is None for field in table_fields(table)):
-        return False
+    later = LATER_FIELDS.get(table, ())
+    for field in table_fields(table):
+        if field in later and field not in row:
+            continue
+        if row.get(field) is None:
+            return False
     if row.get("seed") in ("", None):
         return False
     if table in ("runs", "histories") and not row.get("label"):
