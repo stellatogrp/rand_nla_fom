@@ -267,8 +267,10 @@ def solve(
     w_x, w_z = np.zeros(n), np.zeros(mc)
     x, nu = np.zeros(n), np.zeros(mc)
     updates_done = 0
-    if kkt_every < 1:
-        raise ValueError("kkt_every must be a positive number of updates")
+    if min(kkt_every, stride, max_outer, max_inner, max_inner_per_outer) < 1:
+        raise ValueError("kkt_every, stride, and the budgets must be positive")
+    if not time_limit > 0.0:
+        raise ValueError("the time limit must be positive")
 
     def pause_for(function, *args):
         nonlocal paused
@@ -344,10 +346,17 @@ def solve(
                                 stop = "tolerance_not_met"
                         if not stop:
                             accepted_by = update  # an update, or more inner work
+            # The inner budgets: what is left of the run's and of this outer
+            # iteration's.  An advance never exceeds them (the last stride is
+            # cut short), so every run, whatever its stride, does at most the
+            # same inner work; a check after the last permitted step may still
+            # accept, as it is within the budget.
+            left_total = max_inner - (trace.inner_steps + inner.steps - steps_before)
+            left_outer = max_inner_per_outer - (inner.steps - steps_before)
             if not (accepted_by or stop):
-                if trace.inner_steps + inner.steps - steps_before >= max_inner:
+                if left_total <= 0:
                     stop = "inner_limit"
-                elif inner.steps - steps_before >= max_inner_per_outer:
+                elif left_outer <= 0:
                     stop = "inner_per_outer_limit"
             if accepted_by or stop:
                 break
@@ -355,7 +364,7 @@ def solve(
                 inner.begin(w_x, w_z, x, nu, c.r_x, c.r_z)
                 begun = True
             before = inner.steps
-            inner.advance(stride)
+            inner.advance(min(stride, left_total, left_outer))
             if inner.steps == before:
                 accepted_by = "stalled"
                 break

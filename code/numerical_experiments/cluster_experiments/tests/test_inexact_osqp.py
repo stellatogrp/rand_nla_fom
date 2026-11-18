@@ -1518,3 +1518,54 @@ def test_inexact_runs_stop_within_the_cadence_of_their_first_pass(small):
     first = len(every_pair.steps)
     assert first <= len(cadence.steps) < first + 5
     assert cadence.kkt_tests < every_pair.kkt_tests
+
+
+@pytest.mark.parametrize("stride", [1, 20])
+def test_inner_budgets_are_never_exceeded(small, stride):
+    """Converging on the last permitted step counts; one step less does not."""
+    qp = small["qp"]
+    rho, tau, eps = 1.0, 0.5, 1e-8
+    delta = heuristics.delta_for(rho, tau, eps, eps)
+
+    def solve(**budget):
+        return drs.solve(
+            qp, "cg_schur", rho, tau, 1.6, 0.1, stride, delta, gate_eps=eps, **budget
+        )
+
+    free = solve()
+    assert free.converged
+    needed = free.inner_steps
+    exact = solve(max_inner=needed)
+    assert exact.converged and exact.inner_steps == needed
+    short = solve(max_inner=needed - 1)
+    assert short.inner_steps <= needed - 1
+    if stride == 1:
+        # Step by step, one step less cannot reach the same check.
+        assert not short.converged and short.stopped_by == "inner_limit"
+    else:
+        # A cut-short last stride may pass earlier, within the smaller budget.
+        assert short.converged or short.stopped_by == "inner_limit"
+    # A stride larger than what is left is cut to the budget.
+    tiny = solve(max_inner=2)
+    assert tiny.inner_steps <= 2 and not tiny.converged
+    per_outer = solve(max_inner_per_outer=1)
+    assert max(per_outer.steps) <= 1
+
+
+def test_osqp_respects_an_outer_budget_below_the_cadence():
+    qp = _review_qp()
+    config = dict(osqp="fixed", rho=0.1, tau=0.01, heuristic_seconds=0.0)
+    args = runner.build_parser().parse_args(
+        ["--eps", "1e-6", "--max-outer", "10", "--time-limit", "60"]
+    )
+    assert args.kkt_every > 10
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp_fixed"))
+    assert row["outer_iterations"] <= 10
+    if not row["converged"]:
+        assert row["stopped_by"] == "outer_limit"
+
+
+def test_non_positive_budgets_are_refused(tmp_path):
+    for flag in ("--max-outer", "--max-inner", "--kkt-every"):
+        with pytest.raises(SystemExit, match="must be positive"):
+            runner.main(_tiny(tmp_path, flag, "0"))

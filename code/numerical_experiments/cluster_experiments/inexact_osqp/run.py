@@ -904,7 +904,8 @@ def osqp_options(args, config: dict) -> dict:
     options = dict(
         eps_abs=args.eps,
         eps_rel=0.0,
-        max_iter=args.kkt_every,
+        # The first chunk too is within the shared outer-iteration budget.
+        max_iter=min(args.kkt_every, args.max_outer),
         check_termination=0,
         # Setup-inclusive, like every run (OSQP counts its setup against the
         # first solve's limit); run_osqp also enforces it itself.
@@ -1429,6 +1430,18 @@ def _read(path: Path) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> Path:
     args = build_parser().parse_args(argv)
+    budgets = dict(
+        max_outer=args.max_outer,
+        max_inner=args.max_inner,
+        max_inner_per_outer=args.max_inner_per_outer,
+        kkt_every=args.kkt_every,
+        restart=args.restart,
+        rank=args.rank,
+    )
+    if min(budgets.values()) < 1 or not args.time_limit > 0.0 or not args.eps > 0.0:
+        raise SystemExit(
+            f"budgets, cadence, time limit, and eps must be positive: {budgets}"
+        )
     if not (os.environ.get("SLURM_JOB_ID") or args.allow_local):
         raise SystemExit(
             "these experiments compute inside a Slurm allocation; pass "
