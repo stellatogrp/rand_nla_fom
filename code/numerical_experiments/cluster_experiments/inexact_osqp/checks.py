@@ -143,23 +143,41 @@ def theory_checks(
     return row
 
 
-def certificate(qp: LassoQP, x, nu, zbar, rho: float, reference: dict) -> dict:
+def certificate(
+    qp: LassoQP, x, y, zbar=None, rho: float | None = None, reference=None
+) -> dict:
     """The returned point against the QP and the LASSO (off the clock).
 
-    ``dual_residual`` uses ``y = nu + rho (A x - zbar)``, which lies in the
-    normal cone of the constraint set at ``zbar`` (``V`` of
-    ``eq:osqp-graph-points``); ``h_residual`` is ``||P x + q + A'nu||``, the
-    quantity of the terminal test.
+    The common certificate, the same quantities for every method:
+
+    ``h_residual``
+        ``||P x + q + A'y||`` with the multiplier ``y`` the method returns
+        (``nu`` for inexact OSQP, OSQP's ``y``), in the Euclidean norm;
+    ``primal_residual``
+        ``||A x - Pi(A x)||``, the Euclidean distance of ``A x`` to the
+        constraint set.
+
+    A run passes it when both are at most ``eps``.  Inexact OSQP's terminal
+    test bounds ``||A x - zbar||`` with ``zbar = Pi(A x + nu/rho)``, which is
+    at least the distance (``terminal_primal``), so its runs pass whenever
+    they stop by the terminal test.  ``dual_residual`` uses the multiplier
+    ``nu + rho (A x - zbar)``, which lies in the normal cone at ``zbar``
+    (``V`` of ``eq:osqp-graph-points``); for OSQP, whose ``y`` already lies
+    in the normal cone at its own ``z``, it equals ``h_residual``.  The LASSO
+    columns (objective error, natural residual, solution error) need no
+    multiplier and compare every method directly.
     """
+    reference = reference or {}
     before = qp.products
     Ax = qp.A(x)
-    if nu is None:
-        nu = np.zeros(qp.mc)
-    if zbar is None:
-        zbar = qp.project(Ax + nu / rho)
-    y = nu + rho * (Ax - zbar)
-    h_nu = qp.P(x) + qp.q + qp.At(nu)
-    h_y = qp.P(x) + qp.q + qp.At(y)
+    h = qp.P(x) + qp.q + qp.At(y)
+    if zbar is not None:
+        projected = y + rho * (Ax - zbar)
+        dual = float(np.linalg.norm(qp.P(x) + qp.q + qp.At(projected)))
+        terminal = float(np.linalg.norm(Ax - zbar))
+    else:
+        dual = float(np.linalg.norm(h))
+        terminal = nan
     qp.products = before
     d = qp.d
     beta = x[:d] - x[d : 2 * d]
@@ -167,9 +185,10 @@ def certificate(qp: LassoQP, x, nu, zbar, rho: float, reference: dict) -> dict:
     star = reference.get("value", nan)
     beta_star = reference.get("beta")
     return dict(
-        h_residual=float(np.linalg.norm(h_nu)),
-        primal_residual=float(np.linalg.norm(Ax - zbar)),
-        dual_residual=float(np.linalg.norm(h_y)),
+        h_residual=float(np.linalg.norm(h)),
+        primal_residual=float(np.linalg.norm(Ax - qp.project(Ax))),
+        terminal_primal=terminal,
+        dual_residual=dual,
         bound_violation=float(np.linalg.norm(np.minimum(x[: 2 * d], 0.0))),
         lasso_residual=qp.lasso_residual(x),
         lasso_objective=value,

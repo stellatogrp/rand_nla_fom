@@ -5,20 +5,25 @@
 Reads every ``<results-dir>/<study>/seed*/runs.csv`` written by
 :mod:`inexact_osqp.run` and writes two tables to ``<results-dir>``:
 
-``summary.csv``, one row per study and label (medians over the instances),
-with five checks per run:
+``summary.csv``, one row per study and label (medians over the converged
+instances; ``converged`` counts them), with five checks per run:
 
 * ``converged``: the terminal test stopped the run (OSQP rows: the common
-  residuals met ``eps``);
-* ``certificate``: ``||h|| <= eps`` and ``||A x - zbar|| <= eps`` at the
-  returned point (what ``delta = min(eps/sqrt(tau), sqrt(rho) eps)``
-  guarantees), up to a relative ``1e-6``;
+  certificate was met within the budget);
+* ``certificate``: the common certificate of ``checks.certificate``,
+  ``||P x + q + A'y|| <= eps`` with the returned multiplier and
+  ``||A x - Pi(A x)|| <= eps``, in Euclidean norms, up to a relative
+  ``1e-6`` (inexact OSQP's terminal test implies it);
 * ``decrease``: the relaxed one-step decrease toward the reference fixed
   point and the update bound hold at every accepted update, up to ``1e-10``;
 * ``outer``: the outer bound ``K_delta <= d_H^2 / (c delta^2)`` holds;
 * ``work``: no per-step violation of Theorem ``thm:deterministic-inner-work``
-  and the total within its bound (runs with exact residuals and constants;
-  the others pass).
+  and the total within its bound (runs with constants).
+
+The last three need the untimed diagnostic replay of ``run.py``
+(``theory_checked`` counts the runs that had one; a run without one passes
+them vacuously), and ``replay_ok`` counts the replays that retraced their
+timed run.
 
 ``heuristics.csv``, one row per study, instance, and heuristic, comparing
 the heuristic's run with the best run of the sweep it chooses from (fewest
@@ -33,9 +38,12 @@ inner iterations, and least time):
 * ``all_oracle``, ``all_pilot`` against every converged inexact run of the
   instance, and against ``exact`` and the OSQP rows.
 
-Ratios above one mean the heuristic did worse than the best of the sweep;
-``heuristic_seconds`` (the search, pilot, and calibration) is reported
-separately and also included in ``total_ratio``.
+Ratios above one mean the heuristic did worse than the best of the sweep.
+Each ratio compares one quantity on both sides: inner iterations,
+``seconds`` (setup-inclusive algorithm time for every method, OSQP's
+factorization included), or ``total_seconds`` (also the parameter
+selection, ``heuristic_seconds``), each against the pool's best in that
+quantity.  A heuristic run that did not converge gets no ratio or rank.
 """
 
 from __future__ import annotations
@@ -65,6 +73,8 @@ SUMMARY_FIELDS = [
     "decrease_ok",
     "outer_ok",
     "work_ok",
+    "theory_checked",
+    "replay_ok",
     "rho",
     "tau",
     "sigma",
@@ -92,6 +102,7 @@ HEURISTIC_FIELDS = [
     "heuristic",
     "against",
     "converged",
+    "outcome",
     "value",
     "best_label",
     "best_value",
@@ -102,6 +113,7 @@ HEURISTIC_FIELDS = [
     "candidates",
     "spearman",
     "best_seconds_label",
+    "best_total_label",
 ]
 
 
@@ -191,6 +203,10 @@ def summarize_study(rows: list[dict]) -> list[dict]:
                 decrease_ok=sum(c["decrease_ok"] for c in results),
                 outer_ok=sum(c["outer_ok"] for c in results),
                 work_ok=sum(c["work_ok"] for c in results),
+                theory_checked=sum(
+                    math.isfinite(_float(r, "initial_distance")) for r in group
+                ),
+                replay_ok=sum(r.get("replay_identical") == "True" for r in group),
                 rho=med("rho", group),
                 tau=med("tau", group),
                 sigma=med("sigma", group),
@@ -227,33 +243,69 @@ def summarize_study(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _best(pool: list[dict], key: str) -> dict | None:
+    """The run of ``pool`` with the least finite ``key``, if any."""
+    finite = [r for r in pool if math.isfinite(_float(r, key))]
+    return min(finite, key=lambda r: _float(r, key)) if finite else None
+
+
 def _compare(study, seed, name, against, row, pool, spearman=math.nan) -> dict:
-    """The heuristic's ``row`` against the converged runs of ``pool``."""
+    """The heuristic's ``row`` against the converged runs of ``pool``.
+
+    Every ratio compares one quantity on both sides, each against the run of
+    the pool that is best in that quantity: inner iterations
+    (``inner_ratio``, ``rank``), ``seconds`` (setup-inclusive algorithm time,
+    ``seconds_ratio``), and ``total_seconds`` (also the parameter selection,
+    ``total_ratio``).  A heuristic run that did not converge gets no ratios
+    and no rank (``outcome = not_converged``); the work it consumed stays in
+    ``value``.
+    """
     pool = [r for r in pool if _true(r, "converged")]
+    converged = bool(row) and _true(row, "converged")
     entry = dict(
         study=study,
         seed=seed,
         heuristic=name,
         against=against,
-        converged=_true(row, "converged") if row else False,
+        converged=converged,
+        outcome="converged"
+        if converged
+        else ("missing" if not row else "not_converged"),
         candidates=len(pool),
         spearman=spearman,
     )
-    if not row or not pool:
+    if not row:
         return entry
-    best = min(pool, key=lambda r: _float(r, "inner_steps"))
-    fastest = min(pool, key=lambda r: _float(r, "seconds"))
     value = _float(row, "inner_steps")
-    entry.update(
-        value=value,
-        best_label=best["label"],
-        best_value=_float(best, "inner_steps"),
-        inner_ratio=value / max(_float(best, "inner_steps"), 1.0),
-        seconds_ratio=_float(row, "seconds") / _float(fastest, "seconds"),
-        total_ratio=_float(row, "total_seconds") / _float(fastest, "seconds"),
-        rank=1 + sum(_float(r, "inner_steps") < value for r in pool),
-        best_seconds_label=fastest["label"],
-    )
+    entry["value"] = value
+    if not converged or not pool:
+        return entry
+    best = _best(pool, "inner_steps")
+    fastest = _best(pool, "seconds")
+    fastest_total = _best(pool, "total_seconds")
+    if best is not None and math.isfinite(value):
+        entry.update(
+            best_label=best["label"],
+            best_value=_float(best, "inner_steps"),
+            inner_ratio=value / max(_float(best, "inner_steps"), 1.0),
+            rank=1
+            + sum(
+                _float(r, "inner_steps") < value
+                for r in pool
+                if math.isfinite(_float(r, "inner_steps"))
+            ),
+        )
+    if fastest is not None:
+        entry.update(
+            seconds_ratio=_float(row, "seconds") / _float(fastest, "seconds"),
+            best_seconds_label=fastest["label"],
+        )
+    if fastest_total is not None:
+        entry.update(
+            total_ratio=_float(row, "total_seconds")
+            / _float(fastest_total, "total_seconds"),
+            best_total_label=fastest_total["label"],
+        )
     return entry
 
 
@@ -363,11 +415,16 @@ def main(argv: list[str] | None = None) -> None:
         print("  ".join(_fmt(row[k]) for k in shown))
     print()
     for row in heuristics:
+        head = (
+            f"{row['study']} seed={row['seed']} {row['heuristic']} vs {row['against']}"
+        )
+        if row["outcome"] != "converged":
+            print(f"{head}: {row['outcome'].replace('_', ' ')}")
+            continue
         print(
-            f"{row['study']} seed={row['seed']} "
-            f"{row['heuristic']} vs {row['against']}: "
-            f"inner x{_fmt(row.get('inner_ratio', math.nan))}, "
-            f"time x{_fmt(row.get('seconds_ratio', math.nan))} "
+            f"{head}: inner x{_fmt(row.get('inner_ratio', math.nan))}, "
+            f"time x{_fmt(row.get('seconds_ratio', math.nan))}, "
+            f"with selection x{_fmt(row.get('total_ratio', math.nan))} "
             f"(rank {row.get('rank', '')}/{row['candidates']}, "
             f"best {row.get('best_label', '')})"
         )
@@ -379,6 +436,11 @@ def main(argv: list[str] | None = None) -> None:
     ]
     if failed:
         print(f"\ntheory checks failed in {len(failed)} study/label rows")
+    diverged = [r for r in summary if r["replay_ok"] < r["theory_checked"]]
+    if diverged:
+        print(
+            f"diagnostic replays differ from their timed runs in {len(diverged)} rows"
+        )
 
 
 if __name__ == "__main__":

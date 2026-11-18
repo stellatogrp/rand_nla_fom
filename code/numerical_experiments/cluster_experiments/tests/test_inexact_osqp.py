@@ -398,3 +398,208 @@ def test_campaign_v1_task_list():
     assert json.loads((ROOT / "inexact_osqp_v1" / "random.json").read_text()) == (
         json.loads((ROOT / "studies_v2" / "random.json").read_text())
     )
+
+
+# -- measurement fairness (the adversarial review of 2026-11-17) ---------------
+
+
+def _osqp_updates(qp, rho, tau, theta, steps):
+    """``eq:osqp-consensus-updates`` with one scalar ``rho``, from zero."""
+    P, A, q = qp.dense()
+    K = np.block([[P + tau * np.eye(qp.n), A.T], [A, -np.eye(qp.mc) / rho]])
+    x, z, y = np.zeros(qp.n), np.zeros(qp.mc), np.zeros(qp.mc)
+    for _ in range(steps):
+        solution = np.linalg.solve(K, np.concatenate((tau * x - q, z - y / rho)))
+        x_tilde, nu = solution[: qp.n], solution[qp.n :]
+        z_tilde = z + (nu - y) / rho
+        x_next = theta * x_tilde + (1 - theta) * x
+        z_next = qp.project(theta * z_tilde + (1 - theta) * z + y / rho)
+        y = y + rho * (theta * z_tilde + (1 - theta) * z - z_next)
+        x, z = x_next, z_next
+    return x, y
+
+
+def _osqp_iterates(qp, options, steps):
+    import osqp
+    import scipy.sparse as sp
+
+    P, q, A, lower, upper = qp.osqp_data()
+    model = osqp.OSQP()
+    settings = dict(options, max_iter=steps, check_termination=0, time_limit=1e6)
+    settings.update({k: v for k, v in options.items() if k == "check_termination"})
+    model.setup(P=sp.triu(P, format="csc"), q=q, A=A, l=lower, u=upper, **settings)
+    result = model.solve(raise_error=False)
+    return result.x, result.y
+
+
+def test_osqp_fixed_is_the_scalar_rho_iteration(small):
+    """``osqp_fixed`` runs exactly the scalar-rho OSQP updates the paper reorders."""
+    qp = small["qp"]
+    args = runner.build_parser().parse_args(["--theta", "1.6"])
+    config = dict(osqp="fixed", rho=0.7, tau=0.4)
+    options = runner.osqp_options(args, config)
+    assert options["rho_is_vec"] is False and options["scaling"] == 0
+    x, y = _osqp_iterates(qp, options, 7)
+    x_ref, y_ref = _osqp_updates(qp, 0.7, 0.4, 1.6, 7)
+    assert np.allclose(x, x_ref, atol=1e-8) and np.allclose(y, y_ref, atol=1e-8)
+    # OSQP's default rho vector (10^3 rho on the equality rows) is another
+    # iteration: the test can tell them apart.
+    x_vec, _ = _osqp_iterates(qp, dict(options, rho_is_vec=True), 7)
+    assert not np.allclose(x_vec, x_ref, atol=1e-6)
+
+
+class _Setup:
+    """The parts of ``run.Setup`` that ``run_osqp`` and ``run_one`` use."""
+
+    def __init__(self, data, seed=0):
+        self.qp, self.seed = data["qp"], seed
+        self.x_star, self.y_star = data["x"], data["y"]
+        self.reference = dict(value=data["value"], beta=data["beta"])
+        self.oracle = heuristics.Distance.from_pair(
+            self.qp, self.x_star, self.y_star, "oracle"
+        )
+
+
+@pytest.mark.parametrize("kind", ["default", "fixed"])
+def test_osqp_rows_meet_the_common_certificate(small, kind):
+    args = runner.build_parser().parse_args(["--eps", "1e-10", "--time-limit", "60"])
+    config = dict(osqp=kind, rho=1.0, tau=0.5, heuristic_seconds=0.25)
+    row, _ = runner.run_osqp(args, _Setup(small), config, dict(label=kind))
+    assert row["converged"] and row["stopped_by"] == "converged"
+    assert row["h_residual"] <= 1e-10 and row["primal_residual"] <= 1e-10
+    assert row["osqp_rounds"] >= 1 and row["osqp_eps_abs"] <= 1e-10
+    # Setup-inclusive, like an inexact run's seconds.
+    assert math.isclose(row["seconds"], row["setup_seconds"] + row["solve_seconds"])
+    assert math.isclose(row["total_seconds"], row["seconds"] + 0.25)
+
+
+def test_osqp_continues_when_infinity_norms_pass_but_euclidean_do_not(small):
+    """At ``eps = 1e-10`` OSQP's infinity-norm stop misses the Euclidean one."""
+    qp = small["qp"]
+    args = runner.build_parser().parse_args(["--eps", "1e-10", "--time-limit", "60"])
+    config = dict(osqp="fixed", rho=1.0, tau=0.5, heuristic_seconds=0.0)
+    options = runner.osqp_options(args, config)
+    x, y = _osqp_iterates(qp, dict(options, check_termination=25), 100_000)
+    first = checks.certificate(qp, x, y)
+    # The first stop of OSQP alone would fail the common certificate ...
+    assert max(first["h_residual"], first["primal_residual"]) > 1e-10
+    row, _ = runner.run_osqp(args, _Setup(small), config, dict(label="fixed"))
+    # ... so the row continues, tighter, and passes it with every round charged.
+    assert row["converged"] and row["osqp_rounds"] > 1
+    assert row["h_residual"] <= 1e-10 and row["primal_residual"] <= 1e-10
+
+
+def _row(label, group, converged, inner, seconds, heuristic=0.0, **extra):
+    return dict(
+        study="s",
+        seed="0",
+        label=label,
+        group=group,
+        converged=str(converged),
+        inner_steps=str(inner),
+        seconds=str(seconds),
+        total_seconds=str(seconds + heuristic),
+        heuristic_seconds=str(heuristic),
+        **extra,
+    )
+
+
+def test_ratios_are_setup_inclusive_and_like_for_like():
+    from inexact_osqp import summarize
+
+    rows = [
+        _row("all_oracle", "all", True, 50, 12.0),
+        # OSQP: 100 s of factorization and 1 s of solve, no inner iterations.
+        _row("osqp", "osqp", True, "", 101.0),
+        _row("exact", "exact", True, 200, 20.0, heuristic=1.0),
+    ]
+    out = {(r["heuristic"], r["against"]): r for r in summarize.heuristic_rows(rows)}
+    against_osqp = out["all_oracle", "osqp"]
+    assert math.isclose(against_osqp["seconds_ratio"], 12.0 / 101.0)
+    assert math.isclose(against_osqp["total_ratio"], 12.0 / 101.0)
+    assert "inner_ratio" not in against_osqp  # OSQP has no inner iterations
+    against_exact = out["all_oracle", "exact"]
+    assert math.isclose(against_exact["seconds_ratio"], 12.0 / 20.0)
+    assert math.isclose(against_exact["total_ratio"], 12.0 / 21.0)
+
+
+def test_failed_heuristics_get_no_ratio_or_rank():
+    from inexact_osqp import summarize
+
+    rows = [
+        _row("rho_tau_oracle", "rho_tau", False, 1, 0.5, heuristic=0.1),
+        _row("grid_rho1_tau1", "grid", True, 100, 5.0),
+        _row("grid_rho1_tau10", "grid", True, 300, 9.0),
+    ]
+    (entry,) = summarize.heuristic_rows(rows)
+    assert entry["outcome"] == "not_converged" and not entry["converged"]
+    assert entry["value"] == 1.0
+    for key in ("inner_ratio", "seconds_ratio", "total_ratio", "rank"):
+        assert key not in entry
+
+
+def test_timed_runs_compute_no_diagnostics_and_replays_retrace_them(small):
+    args = runner.build_parser().parse_args(
+        ["--solver", "gmres_schur", "--eps", "1e-8"]
+    )
+    setup = _Setup(small)
+    sweep = dict(
+        label="sigma0.1",
+        group="sigma",
+        rho=1.0,
+        tau=0.5,
+        sigma=0.1,
+        stride=2,
+        heuristic_seconds=0.0,
+    )
+    row, history = runner.run_one(args, setup, "t", sweep)
+    assert row["converged"] and row["replay_identical"] is True
+    assert math.isfinite(row["initial_distance"]) and row["per_step_violations"] == 0
+    assert all(math.isfinite(h["dist"]) for h in history)
+    grid = dict(sweep, label="grid_rho1_tau0.5", group="grid")
+    row, history = runner.run_one(args, setup, "t", grid)
+    assert row["replay_identical"] == "" and math.isnan(row["initial_distance"])
+    # The timed run itself never evaluates the diagnostics.
+    trace = drs.solve(small["qp"], "gmres_schur", 1.0, 0.5, 1.6, 0.1, 2, 1e-8)
+    assert trace.dist == [] and trace.residual == []
+
+
+def test_heuristic_seconds_charge_every_heuristic_parameter():
+    args = runner.build_parser().parse_args(
+        ["--grid-rhos", "1", "--grid-taus", "1", "--sigmas", "0.1", "--strides", "1"]
+    )
+    p = dict(
+        oracle_rho=1.0,
+        oracle_tau=0.5,
+        pilot_rho=2.0,
+        pilot_tau=0.4,
+        smoothness_seconds=1.0,
+        search_seconds=0.01,
+        pilot_seconds=2.0,
+        pilot_search_seconds=0.02,
+        sigma_star=0.03,
+        sigma_star_seconds=0.001,
+        stride_best=2,
+        calibration_seconds=3.0,
+        pilot_calibration_seconds=4.0,
+        all_oracle_rho=1.0,
+        all_oracle_tau=0.4,
+        all_oracle_sigma=0.02,
+        all_oracle_stride=3,
+        all_oracle_seconds=0.05,
+        all_pilot_rho=1.1,
+        all_pilot_tau=0.4,
+        all_pilot_sigma=0.02,
+        all_pilot_stride=3,
+        all_pilot_seconds=0.06,
+    )
+    cost = {c["label"]: c["heuristic_seconds"] for c in runner.configurations(args, p)}
+    pair = 1.0 + 0.01
+    assert cost["grid_rho1_tau1"] == 0.0 and cost["osqp"] == 0.0
+    for label in ("exact", "osqp_fixed", "rho_tau_oracle", "sigma0.1", "stride1"):
+        assert math.isclose(cost[label], pair)
+    assert math.isclose(cost["rho_tau_pilot"], 1.0 + 2.0 + 0.02)
+    assert math.isclose(cost["sigma_star"], pair + 0.001)
+    assert math.isclose(cost["stride_star"], pair + 3.0)
+    assert math.isclose(cost["all_oracle"], 1.0 + 0.05 + 3.0)
+    assert math.isclose(cost["all_pilot"], 1.0 + 2.0 + 0.06 + 4.0)

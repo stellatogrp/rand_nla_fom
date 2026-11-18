@@ -47,12 +47,12 @@ COMPARED = (
     ("osqp", "OSQP (direct)"),
     ("osqp_fixed", "OSQP (direct), fixed pair"),
     ("best_grid", "Best grid pair"),
-    ("rho_tau_oracle", r"$(\rho,\tau)$ heuristic"),
-    ("rho_tau_pilot", r"$(\rho,\tau)$ heuristic, pilot"),
+    ("rho_tau_oracle", r"$(\rho,\tau)$ heuristic, reference distance"),
+    ("rho_tau_pilot", r"$(\rho,\tau)$ heuristic, pilot distance"),
     ("sigma_star", r"$\sigma^\star$"),
     ("stride_star", r"$s^\star$"),
-    ("all_oracle", "All heuristics"),
-    ("all_pilot", "All heuristics, pilot"),
+    ("all_oracle", "All heuristics, reference distance"),
+    ("all_pilot", "All heuristics, pilot distance"),
 )
 PILOT_MARKER = "D"
 
@@ -142,7 +142,7 @@ def rho_tau_figure(directory: Path, seed: int | None) -> list[Path]:
             label="Best grid pair",
         )
     for label, marker, name in (
-        ("rho_tau_oracle", style.ACCENT_MARKER, "Heuristic"),
+        ("rho_tau_oracle", style.ACCENT_MARKER, "Heuristic, reference distance"),
         ("rho_tau_pilot", PILOT_MARKER, "Heuristic, pilot distance"),
     ):
         rows = [r for r in heuristic if r["label"] == label]
@@ -176,7 +176,7 @@ def rho_tau_figure(directory: Path, seed: int | None) -> list[Path]:
         label="Grid pairs",
     )
     for label, marker, name in (
-        ("rho_tau_oracle", style.ACCENT_MARKER, "Heuristic"),
+        ("rho_tau_oracle", style.ACCENT_MARKER, "Heuristic, reference distance"),
         ("rho_tau_pilot", PILOT_MARKER, "Heuristic, pilot distance"),
     ):
         rows = [r for r in heuristic if r["label"] == label and _ok(r)]

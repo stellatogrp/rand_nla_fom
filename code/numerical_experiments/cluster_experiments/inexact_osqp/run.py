@@ -40,9 +40,26 @@ recorded in ``settings.json``).
 Every run starts from ``W_0 = 0`` and stops when ``||zeta||_H <= delta`` with
 ``delta = min(eps/sqrt(tau), sqrt(rho) eps)``, which certifies
 ``||h|| <= eps`` and ``||A x - zbar|| <= eps`` for every pair, or at a budget.
-The OSQP package rows use its direct (QDLDL) solve with ``eps_abs =
-eps/10``; they count as converged when the same two residuals (``h`` with
-OSQP's ``y``, and ``A x - Pi(A x)``) are at most ``eps``.
+The OSQP package rows use its direct (QDLDL) solve; they count as converged
+when the common certificate holds (``checks.certificate``: ``||Px + q +
+A'y|| <= eps`` with the returned multiplier and the distance of ``Ax`` to the
+constraint set ``<= eps``, Euclidean norms, which every converged inexact run
+also meets).  OSQP stops on infinity norms, so it continues from its own
+iterate with a tighter ``eps_abs`` until the certificate holds or the budget
+is spent (``run_osqp``).  ``osqp_fixed`` uses one scalar ``rho`` on every
+row (``osqp_options``).
+
+Timing.  ``seconds`` is setup-inclusive algorithm time for every method (the
+inner solver's setup, such as the Nystrom sketch; OSQP's factorization),
+``solve_seconds`` without the setup, and ``total_seconds`` adds the
+parameter selection, ``heuristic_seconds`` (see ``configurations``).  The
+budget is ``--time-limit`` seconds of algorithm time (OSQP's factorization
+gets up to ``OSQP_SETUP_ALLOWANCE`` more) and ``--max-outer`` outer
+iterations (OSQP iterations).  The timed run computes no diagnostics; the
+theory checks come from an untimed replay of the same deterministic run with
+the distance to the reference fixed point and ``||R(W_k)||_H`` by exact
+solves (``--diagnostics``; by default every run but the grid), and
+``replay_identical`` records that the replay retraced the timed run.
 
 Outputs: ``<results-dir>/<name>/settings.json`` and, per instance, in
 ``<results-dir>/<name>/seed<k>/``: ``parameters.csv`` (the reference, the
@@ -79,6 +96,7 @@ from .qp import LassoQP
 ROOT = Path(__file__).resolve().parent.parent
 GROUPS = ("exact", "osqp", "grid", "rho_tau", "sigma", "stride", "all")
 CALIBRATION_DEPTH = 10
+CALIBRATION_WARMUP = 3
 OSQP_SETUP_ALLOWANCE = 600.0
 nan = float("nan")
 
@@ -104,7 +122,9 @@ RUN_FIELDS = KEY_FIELDS + [
     "restarts",
     "seconds",
     "setup_seconds",
+    "solve_seconds",
     "setup_products",
+    "replay_identical",
     "heuristic_seconds",
     "total_seconds",
     "alpha",
@@ -117,6 +137,7 @@ RUN_FIELDS = KEY_FIELDS + [
     # The returned point (checks.certificate).
     "h_residual",
     "primal_residual",
+    "terminal_primal",
     "dual_residual",
     "bound_violation",
     "lasso_residual",
@@ -137,6 +158,8 @@ RUN_FIELDS = KEY_FIELDS + [
     "total_bound",
     "total_ratio",
     "osqp_status",
+    "osqp_rounds",
+    "osqp_eps_abs",
     "error",
     "hostname",
     "cpu_model",
@@ -210,6 +233,9 @@ PARAMETER_FIELDS = [
     "c_in",
     "c_test",
     "calibration_seconds",
+    "pilot_c_in",
+    "pilot_c_test",
+    "pilot_calibration_seconds",
     "sigma_star",
     "sigma_star_seconds",
     "stride_star",
@@ -309,11 +335,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--calibration-repetitions", type=int, default=30)
     parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS))
     parser.add_argument(
-        "--exact-residuals",
+        "--diagnostics",
         choices=("none", "sweeps", "all"),
         default="sweeps",
-        help="off-the-clock ||R(W_k)||_H by exact solves: for no run, for every "
-        "run but the grid, or for all",
+        help="replay runs untimed for the theory checks (distance to the "
+        "reference fixed point, ||R(W_k)||_H by exact solves): no run, every "
+        "run but the grid, or all",
     )
     parser.add_argument("--max-outer", type=int, default=50_000)
     parser.add_argument("--max-inner", type=int, default=1_000_000)
@@ -486,11 +513,23 @@ class Setup:
         p["stride_exact"] = heuristics.stride_exact(
             c_in, c_test, sigma_g, theta, alpha, c0
         )
-        for tag, dist in (("oracle", self.oracle), ("pilot", distance)):
+        # The practical (pilot) path uses nothing from the reference solution:
+        # its costs are timed at its own pair.
+        started = time.perf_counter()
+        pilot_c_in, pilot_c_test = calibrate(
+            qp, args, pilot_choice.rho, pilot_choice.tau
+        )
+        p.update(
+            pilot_c_in=pilot_c_in,
+            pilot_c_test=pilot_c_test,
+            pilot_calibration_seconds=time.perf_counter() - started,
+        )
+        for tag, dist, costs in (
+            ("oracle", self.oracle, (c_in, c_test)),
+            ("pilot", distance, (pilot_c_in, pilot_c_test)),
+        ):
             started = time.perf_counter()
-            rho, tau, sigma, stride, rounds = joint(
-                qp, solver, args, dist, c_in, c_test
-            )
+            rho, tau, sigma, stride, rounds = joint(qp, solver, args, dist, *costs)
             p.update(
                 {
                     f"all_{tag}_rho": rho,
@@ -542,14 +581,18 @@ def calibrate(qp: LassoQP, args, rho: float, tau: float) -> tuple[float, float]:
     The inner iterations are timed ``CALIBRATION_DEPTH`` at a time after the
     first step of a solve (which, for the Schur solvers, also forms the start
     residual), from random pairs at ``W = 0``; the checks on the same pairs.
-    Products are not counted.
+    Each cost is sampled ``repetitions + 3`` times and the first three are
+    discarded as warm-up, as in the earlier studies.  Products are not
+    counted.
     """
     before = qp.products
     rng = np.random.default_rng(12345)
     inner = solvers.make(args.solver, qp, rho, tau, rank=args.rank, seed=0)
     w_x, w_z = np.zeros(qp.n), np.zeros(qp.mc)
     steps, tests = [], []
-    for _ in range(args.calibration_repetitions):
+    for repetition in range(args.calibration_repetitions + CALIBRATION_WARMUP):
+        if repetition == CALIBRATION_WARMUP:
+            steps, tests = [], []
         x = rng.standard_normal(qp.n)
         nu = rng.standard_normal(qp.mc)
         began = time.perf_counter()
@@ -595,16 +638,36 @@ def joint(qp, solver, args, distance, c_in, c_test, rounds: int = 10):
 
 
 def configurations(args, p: dict) -> list[dict]:
-    """The runs of one instance, in the order of the module docstring."""
+    """The runs of one instance, in the order of the module docstring.
+
+    ``heuristic_seconds`` charges a run the time of every parameter it uses
+    that a heuristic computed: ``||D||`` by Lanczos (``smoothness_seconds``;
+    the constants and the spectrum of the Schur complement need it) and the
+    ``(rho, tau)`` search for every run at the oracle pair (``exact``,
+    ``osqp_fixed``, the sweeps, ``sigma*``, ``s*``), plus ``sigma*``'s own
+    time, the calibration behind ``s*``, and the pilot run and its own search
+    and calibration for the pilot rows.  The grid and ``osqp`` use fixed
+    values and are charged nothing.  The reference solution behind the
+    *oracle* distance is not charged: those rows are labeled oracle, and the
+    pilot rows are the practical version.
+    """
     constants = args.solver in solvers.WITH_CONSTANTS
     sigma_g = args.grid_sigma
     rho, tau = float(p["oracle_rho"]), float(p["oracle_tau"])
-    base = dict(rho=rho, tau=tau, sigma=sigma_g, stride=1, heuristic_seconds=0.0)
+    norm = float(p["smoothness_seconds"])
+    pair = norm + float(p["search_seconds"])
+    pilot_run = norm + float(p["pilot_seconds"])
+    pilot = pilot_run + float(p["pilot_search_seconds"])
+    base = dict(rho=rho, tau=tau, sigma=sigma_g, stride=1, heuristic_seconds=pair)
     configs = []
     if "exact" in args.groups:
         configs.append(dict(base, label="exact", group="exact", sigma=0.0, exact=True))
     if "osqp" in args.groups:
-        configs.append(dict(base, label="osqp", group="osqp", osqp="default"))
+        configs.append(
+            dict(
+                base, label="osqp", group="osqp", osqp="default", heuristic_seconds=0.0
+            )
+        )
         configs.append(dict(base, label="osqp_fixed", group="osqp", osqp="fixed"))
     if "grid" in args.groups:
         for r in args.grid_rhos:
@@ -616,15 +679,11 @@ def configurations(args, p: dict) -> list[dict]:
                         group="grid",
                         rho=r,
                         tau=t,
+                        heuristic_seconds=0.0,
                     )
                 )
-    search = float(p["search_seconds"])
     if "rho_tau" in args.groups and constants:
-        configs.append(
-            dict(
-                base, label="rho_tau_oracle", group="rho_tau", heuristic_seconds=search
-            )
-        )
+        configs.append(dict(base, label="rho_tau_oracle", group="rho_tau"))
         configs.append(
             dict(
                 base,
@@ -632,8 +691,7 @@ def configurations(args, p: dict) -> list[dict]:
                 group="rho_tau",
                 rho=float(p["pilot_rho"]),
                 tau=float(p["pilot_tau"]),
-                heuristic_seconds=float(p["pilot_seconds"])
-                + float(p["pilot_search_seconds"]),
+                heuristic_seconds=pilot,
             )
         )
     if "sigma" in args.groups:
@@ -648,7 +706,7 @@ def configurations(args, p: dict) -> list[dict]:
                     label="sigma_star",
                     group="sigma",
                     sigma=float(p["sigma_star"]),
-                    heuristic_seconds=search + float(p["sigma_star_seconds"]),
+                    heuristic_seconds=pair + float(p["sigma_star_seconds"]),
                 )
             )
     if "stride" in args.groups:
@@ -663,13 +721,15 @@ def configurations(args, p: dict) -> list[dict]:
                     label="stride_star",
                     group="stride",
                     stride=int(p["stride_best"]),
-                    heuristic_seconds=search + float(p["calibration_seconds"]),
+                    heuristic_seconds=pair + float(p["calibration_seconds"]),
                 )
             )
     if "all" in args.groups and constants:
-        calibration = float(p["calibration_seconds"])
-        for tag in ("oracle", "pilot"):
-            extra = float(p["pilot_seconds"]) if tag == "pilot" else 0.0
+        for tag, start, calibration in (
+            ("oracle", norm, float(p["calibration_seconds"])),
+            # The joint pilot path runs its own searches (in all_pilot_seconds).
+            ("pilot", pilot_run, float(p["pilot_calibration_seconds"])),
+        ):
             configs.append(
                 dict(
                     base,
@@ -679,9 +739,9 @@ def configurations(args, p: dict) -> list[dict]:
                     tau=float(p[f"all_{tag}_tau"]),
                     sigma=float(p[f"all_{tag}_sigma"]),
                     stride=int(p[f"all_{tag}_stride"]),
-                    heuristic_seconds=float(p[f"all_{tag}_seconds"])
-                    + calibration
-                    + extra,
+                    heuristic_seconds=start
+                    + float(p[f"all_{tag}_seconds"])
+                    + calibration,
                 )
             )
     return configs
@@ -707,17 +767,21 @@ def provenance() -> dict:
     )
 
 
-def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
-    """The OSQP package (direct QDLDL solve) on the same QP."""
-    import osqp
-    import scipy.sparse as sp
+def osqp_options(args, config: dict) -> dict:
+    """The settings of an OSQP row (``osqp`` or ``osqp_fixed``).
 
-    qp = setup.qp
-    P, q, A, lower, upper = qp.osqp_data()
+    ``osqp_fixed`` is OSQP's iteration at the given ``(rho, tau, theta)``
+    exactly as ``eq:osqp-consensus-updates`` writes it: one scalar ``rho``
+    on every row (``rho_is_vec = False``; OSQP otherwise multiplies ``rho`` by
+    ``10^3`` on equality rows), no adaptation, no scaling.  The tests check
+    its iterates against those updates.  ``osqp`` keeps OSQP's defaults
+    (adaptive ``rho``, Ruiz scaling, ``rho`` vector), except the tolerances,
+    the budget, and no polishing.
+    """
     options = dict(
-        eps_abs=0.1 * args.eps,
+        eps_abs=args.eps,
         eps_rel=0.0,
-        max_iter=1_000_000,
+        max_iter=args.max_outer,
         time_limit=args.time_limit + OSQP_SETUP_ALLOWANCE,
         polishing=False,
         verbose=False,
@@ -729,7 +793,31 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
             alpha=args.theta,
             adaptive_rho=False,
             scaling=0,
+            rho_is_vec=False,
         )
+    return options
+
+
+def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
+    """The OSQP package (direct QDLDL solve) on the same QP.
+
+    OSQP stops on infinity norms; the common certificate
+    (``checks.certificate``) is on Euclidean norms.  So OSQP starts at
+    ``eps_abs = eps`` and, while its solution misses the certificate, it
+    continues from its own iterate (warm start) with ``eps_abs`` divided by
+    ``max(10, 2 * miss)`` (``miss``: the factor by which the certificate was
+    missed), until it passes or the budget (``--time-limit`` of solve time,
+    ``--max-outer`` iterations in all) is spent.  Every round is charged.
+    ``seconds`` is setup (the factorization, at most ``OSQP_SETUP_ALLOWANCE``
+    beyond the budget) plus solve time, as an inexact run's ``seconds``
+    includes its inner solver's setup.
+    """
+    import osqp
+    import scipy.sparse as sp
+
+    qp = setup.qp
+    P, q, A, lower, upper = qp.osqp_data()
+    options = osqp_options(args, config)
     row = dict(
         key,
         group="osqp",
@@ -744,6 +832,8 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         delta="",
         exact_tolerance="",
         heuristic_seconds=config["heuristic_seconds"],
+        osqp_rounds=0,
+        osqp_eps_abs=options["eps_abs"],
         **provenance(),
     )
     started = time.perf_counter()
@@ -756,44 +846,67 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
             converged=False,
             stopped_by="setup_failed",
             setup_seconds=seconds,
-            seconds=0.0,
-            total_seconds=seconds,
+            solve_seconds=0.0,
+            seconds=seconds,
+            total_seconds=seconds + config["heuristic_seconds"],
             osqp_status=f"setup error {error}",
             error=str(error),
         )
         return row, []
     setup_seconds = time.perf_counter() - started
-    result = model.solve(raise_error=False)
-    seconds = time.perf_counter() - started - setup_seconds
-    x, y = result.x, result.y
-    if x is None or not np.all(np.isfinite(x)):
-        row.update(
-            converged=False,
-            stopped_by="solver_failed",
-            setup_seconds=setup_seconds,
-            seconds=seconds,
-            total_seconds=setup_seconds + seconds,
-            osqp_status=result.info.status,
+    # OSQP 1.1.3 counts the setup against the first solve's time limit.
+    model.update_settings(time_limit=setup_seconds + args.time_limit)
+    solve_started = time.perf_counter()
+    eps_abs, iterations, rounds = options["eps_abs"], 0, 0
+    status, stopped_by, certificate = "", "", {}
+    while True:
+        result = model.solve(raise_error=False)
+        rounds += 1
+        iterations += int(result.info.iter)
+        status = result.info.status
+        x, y = result.x, result.y
+        if x is None or not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
+            stopped_by = "solver_failed"
+            break
+        certificate = checks.certificate(qp, x, y, reference=setup.reference)
+        miss = max(certificate["h_residual"], certificate["primal_residual"]) / args.eps
+        remaining = args.time_limit - (time.perf_counter() - solve_started)
+        if remaining < 0.0 or "time limit" in status:
+            # Censored like an inexact run that reaches its time limit.
+            stopped_by = "time_limit"
+            break
+        if miss <= 1.0:
+            stopped_by = "converged"
+            break
+        if iterations >= args.max_outer:
+            stopped_by = "outer_limit"
+            break
+        if not status.startswith("solved"):
+            stopped_by = "tolerance_not_met"
+            break
+        eps_abs /= max(10.0, 2.0 * miss)
+        if eps_abs < 1e-16:
+            stopped_by = "tolerance_not_met"
+            break
+        model.update_settings(
+            eps_abs=eps_abs,
+            time_limit=remaining,
+            max_iter=args.max_outer - iterations,
         )
-        return row, []
-    before = qp.products
-    zbar = qp.project(qp.A(x))
-    qp.products = before
-    certificate = checks.certificate(qp, x, y, zbar, 1.0, setup.reference)
-    met = (
-        certificate["h_residual"] <= args.eps
-        and certificate["primal_residual"] <= args.eps
-    )
+    solve_seconds = time.perf_counter() - solve_started
     row.update(
         certificate,
-        converged=met,
-        stopped_by="converged" if met else "tolerance_not_met",
-        outer_iterations=result.info.iter,
-        seconds=seconds,
+        converged=stopped_by == "converged",
+        stopped_by=stopped_by,
+        outer_iterations=iterations,
         setup_seconds=setup_seconds,
-        total_seconds=setup_seconds + seconds,
+        solve_seconds=solve_seconds,
+        seconds=setup_seconds + solve_seconds,
+        total_seconds=setup_seconds + solve_seconds + config["heuristic_seconds"],
         rho=result.info.rho_estimate if config["osqp"] == "default" else config["rho"],
-        osqp_status=result.info.status,
+        osqp_status=status,
+        osqp_rounds=rounds,
+        osqp_eps_abs=eps_abs,
     )
     return row, []
 
@@ -814,28 +927,42 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
     sigma, stride = config["sigma"], int(config["stride"])
     exact = config.get("exact", False)
     delta = heuristics.delta_for(rho, tau, args.eps, args.eps)
-    want = args.exact_residuals == "all" or (
-        args.exact_residuals == "sweeps" and config["group"] != "grid"
-    )
-    diagnostics = drs.Diagnostics(qp, rho, tau, setup.x_star, setup.y_star, exact=want)
-    trace = drs.solve(
-        qp,
-        args.solver,
-        rho,
-        tau,
-        args.theta,
-        sigma,
-        stride,
-        delta,
+    common = dict(
         exact_tolerance=args.near_exact_tolerance if exact else None,
-        max_outer=args.max_outer,
         max_inner=args.max_inner,
         max_inner_per_outer=args.max_inner_per_outer,
-        time_limit=args.time_limit,
         rank=args.rank,
         seed=setup.seed,
-        diagnostics=diagnostics,
     )
+    solve = (qp, args.solver, rho, tau, args.theta, sigma, stride, delta)
+    # The timed run computes nothing for the diagnostics, so that its clock
+    # and caches see the algorithm alone, the same for every group.
+    trace = drs.solve(
+        *solve, max_outer=args.max_outer, time_limit=args.time_limit, **common
+    )
+    # The diagnostics replay the same deterministic run (same solver, seed,
+    # and outer iterations, no time limit) with the distance to the reference
+    # fixed point and, unless --diagnostics none, ||R(W_k)||_H.
+    replay, identical = None, ""
+    if args.diagnostics == "all" or (
+        args.diagnostics == "sweeps" and config["group"] != "grid"
+    ):
+        diagnostics = drs.Diagnostics(
+            qp, rho, tau, setup.x_star, setup.y_star, exact=True
+        )
+        replay = drs.solve(
+            *solve,
+            max_outer=len(trace.steps),
+            time_limit=math.inf,
+            diagnostics=diagnostics,
+            **common,
+        )
+        last = len(trace.steps) - 1
+        identical = (
+            replay.steps[:last] == trace.steps[:last]
+            and replay.accepted_by[:last] == trace.accepted_by[:last]
+            and (not trace.converged or replay.converged)
+        )
     alpha, c0 = solvers.constants(qp, args.solver, rho, tau)
     contraction = "deterministic" if args.solver in solvers.WITH_CONSTANTS else "none"
     predicted = (
@@ -867,7 +994,9 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
         restarts=trace.restarts,
         seconds=trace.seconds,
         setup_seconds=trace.setup_seconds,
+        solve_seconds=trace.seconds - trace.setup_seconds,
         setup_products=trace.setup_products,
+        replay_identical=identical,
         heuristic_seconds=config["heuristic_seconds"],
         total_seconds=trace.seconds + config["heuristic_seconds"],
         alpha=alpha,
@@ -884,9 +1013,11 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
     row.update(
         checks.certificate(qp, trace.x, trace.nu, trace.zbar, rho, setup.reference)
     )
+    # Without a replay (the grid by default) there is no distance to the
+    # reference fixed point and no ||R(W_k)||: those checks are nan.
     row.update(
         checks.theory_checks(
-            trace,
+            replay if replay is not None else trace,
             sigma,
             args.theta,
             stride,
@@ -896,6 +1027,7 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
             relative=not exact and contraction != "none",
         )
     )
+    observed = replay if replay is not None else trace
     count = len(trace.steps)
     # Through outer iteration k inclusive, so thinned histories keep the totals.
     inner_total = np.cumsum(trace.steps).tolist()
@@ -914,8 +1046,8 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
             checks_total=checks_total[k],
             accepted_by=trace.accepted_by[k],
             elapsed=trace.elapsed[k],
-            dist=trace.dist[k] if k < len(trace.dist) else nan,
-            residual=trace.residual[k] if k < len(trace.residual) else nan,
+            dist=observed.dist[k] if k < len(observed.dist) else nan,
+            residual=observed.residual[k] if k < len(observed.residual) else nan,
             h_norm=trace.dual_residual[k],
             primal_norm=trace.primal_residual[k],
         )

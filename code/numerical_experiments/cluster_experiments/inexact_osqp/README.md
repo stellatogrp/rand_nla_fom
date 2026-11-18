@@ -89,6 +89,38 @@ proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
 - **All three jointly**: alternate the `(rho, tau)` search at the current
   `(sigma, s)` with `sigma*` and `s*` at the current `(rho, tau)`.
 
+## Measurement rules
+
+- **One accuracy target for every method.** A run counts as converged only
+  if `||Px + q + A'y|| <= eps` (with the multiplier it returns) and the
+  distance of `Ax` to the constraint set is at most `eps`, in Euclidean
+  norms (`checks.certificate`). Inexact OSQP's terminal test implies both.
+  OSQP stops on infinity norms, so its rows continue from their own iterate
+  with a tighter `eps_abs` until the certificate holds or the budget is
+  spent, every round charged. The LASSO objective error and natural
+  residual are reported for every run as multiplier-free checks.
+- **`osqp_fixed` is the paper's iteration.** One scalar `rho` on every row
+  (`rho_is_vec = False`), no adaptation, no scaling; a test checks its
+  iterates against `eq:osqp-consensus-updates`.
+- **Same clock for everyone.** `seconds` is setup-inclusive algorithm time
+  (the inner solver's setup, OSQP's factorization); `total_seconds` adds the
+  parameter selection. Every ratio divides like by like, against the best
+  run in that quantity. The budget is 600 s of algorithm time and 50,000
+  outer (OSQP) iterations; OSQP's factorization gets up to 600 s more.
+- **What a heuristic costs.** A run carries the time of every parameter a
+  heuristic computed for it: `||D||` by Lanczos, the `(rho, tau)` search,
+  `sigma*`, the calibration behind `s*`, and the pilot run (rows labeled
+  *pilot*). The rows labeled *oracle* or *reference distance* take the
+  initial distance from the reference solution, which is not charged; they
+  measure the heuristic itself, the pilot rows what a user would get.
+- **Diagnostics off the timed run.** The timed run computes nothing for the
+  checks; the distance to the reference fixed point and `||R(W_k)||_H` come
+  from an untimed replay of the same deterministic run (`replay_identical`
+  records that it retraced the timed run). The grid gets no replay by
+  default, so its theory columns are empty.
+- **Failures stay failures.** A heuristic run that does not converge gets no
+  ratio or rank in `heuristics.csv`.
+
 ## Running
 
 ```bash
