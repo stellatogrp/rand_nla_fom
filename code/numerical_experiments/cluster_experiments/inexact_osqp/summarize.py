@@ -190,16 +190,22 @@ def checks(row: dict) -> dict:
         ) in ("", None)
         per_step = _float(row, "per_step_violations")
         total = _float(row, "total_ratio")
+        # Passed needs every outer iteration checked: a step whose exact
+        # solve could not be certified leaves the per-step bound unverified.
+        covered = (
+            _float(row, "per_step_checked") == _float(row, "outer_iterations")
+            and _float(row, "residual_failures") == 0
+        )
         if not relative:
             work_state = "not_applicable"  # no bound claimed for this run
         elif (math.isfinite(per_step) and per_step > 0) or (
             math.isfinite(total) and total > 1.0
         ):
-            work_state = "failed"
-        elif math.isfinite(per_step) and math.isfinite(total):
+            work_state = "failed"  # an observed violation, whatever the coverage
+        elif math.isfinite(per_step) and math.isfinite(total) and covered:
             work_state = "passed"
         else:
-            work_state = "unavailable"  # e.g. exact solves that failed
+            work_state = "unavailable"  # partial or missing coverage
         theory = dict(decrease=decrease_state, outer=outer_state, work=work_state)
     return dict(converged=converged, certificate_ok=certificate, **theory)
 

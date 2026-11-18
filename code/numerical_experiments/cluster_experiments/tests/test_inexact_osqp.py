@@ -1205,6 +1205,9 @@ def test_diverged_replays_are_reported_unavailable_not_passed(capsys, tmp_path):
             outer_ratio="0.5" if decrease != "nan" else "nan",
             per_step_violations="0" if decrease != "nan" else "nan",
             total_ratio="0.5" if decrease != "nan" else "nan",
+            outer_iterations="100",
+            per_step_checked="100" if decrease != "nan" else "0",
+            residual_failures="0",
         )
 
     (summary,) = summarize.summarize_study(
@@ -1216,3 +1219,43 @@ def test_diverged_replays_are_reported_unavailable_not_passed(capsys, tmp_path):
     # The grid, without a replay by design, is "not run", not passed.
     (grid,) = summarize.summarize_study([dict(row("", "nan"), group="grid")])
     assert grid["theory_not_run"] == 1 and grid["decrease_passed"] == 0
+
+
+def test_partial_per_step_coverage_is_not_a_pass():
+    """99 of 100 exact solves uncertified: the work bound is unavailable."""
+    from inexact_osqp import summarize
+
+    base = dict(
+        study="s",
+        rows="1",
+        cols="1",
+        seed="0",
+        label="sigma0.1",
+        group="sigma",
+        solver="gmres_schur",
+        contraction="deterministic",
+        exact_tolerance="",
+        converged="True",
+        eps="1e-8",
+        dual_residual="1e-9",
+        primal_residual="1e-9",
+        replay_identical="True",
+        decrease_violation="0",
+        ratio_violation="0",
+        outer_ratio="0.5",
+        outer_iterations="100",
+        per_step_violations="0",
+        total_ratio="0.5",
+    )
+    partial = dict(base, per_step_checked="1", residual_failures="99")
+    (summary,) = summarize.summarize_study([partial])
+    assert summary["work_passed"] == 0 and summary["work_failed"] == 0
+    assert summary["theory_unavailable"] == 1
+    # An observed violation stays a failure, whatever the coverage.
+    violated = dict(partial, per_step_violations="1")
+    (summary,) = summarize.summarize_study([violated])
+    assert summary["work_failed"] == 1
+    # Full coverage and no violation: passed.
+    full = dict(base, per_step_checked="100", residual_failures="0")
+    (summary,) = summarize.summarize_study([full])
+    assert summary["work_passed"] == 1 and summary["theory_unavailable"] == 0
