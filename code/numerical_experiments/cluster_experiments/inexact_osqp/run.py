@@ -327,6 +327,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--solver", choices=solvers.SOLVERS, default="gmres_schur")
     parser.add_argument("--rank", type=int, default=128, help="Nystrom sketch rank")
+    parser.add_argument(
+        "--restart",
+        type=int,
+        default=solvers.RESTART,
+        help="GMRES restart length (a memory guard; a gmres_schur run that "
+        "restarts is labeled 'restarted' and its inner-work bounds unchecked)",
+    )
     parser.add_argument("--theta", type=float, default=1.6, help="relaxation")
     parser.add_argument(
         "--eps", type=float, default=1e-8, help="eps_h = eps_p of the stopping rule"
@@ -650,7 +657,9 @@ def calibrate(qp: LassoQP, args, rho: float, tau: float) -> tuple[float, float]:
     """
     before = qp.products
     rng = np.random.default_rng(12345)
-    inner = solvers.make(args.solver, qp, rho, tau, rank=args.rank, seed=0)
+    inner = solvers.make(
+        args.solver, qp, rho, tau, rank=args.rank, seed=0, restart=args.restart
+    )
     w_x, w_z = np.zeros(qp.n), np.zeros(qp.mc)
     steps, tests = [], []
     for repetition in range(args.calibration_repetitions + CALIBRATION_WARMUP):
@@ -889,7 +898,6 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     import scipy.sparse as sp
 
     qp = setup.qp
-    P, q, A, lower, upper = qp.osqp_data()
     options = osqp_options(args, config)
     row = dict(
         key,
@@ -909,9 +917,13 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         osqp_eps_abs=options["eps_abs"],
         **provenance(),
     )
+    # The setup is everything OSQP needs and the inexact runs do not: the
+    # explicit lifted matrices (D and -D, the identity blocks, CSC) and the
+    # factorization.  All of it is on the clock and inside the error handler.
     started = time.perf_counter()
-    model = osqp.OSQP()
     try:
+        P, q, A, lower, upper = qp.osqp_data()
+        model = osqp.OSQP()
         model.setup(P=sp.triu(P, format="csc"), q=q, A=A, l=lower, u=upper, **options)
     except Exception as error:  # QDLDL integer overflow, memory
         seconds = time.perf_counter() - started
@@ -1060,6 +1072,7 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
         # Converged means the common KKT test of every method passed, not only
         # the paper's terminal test (drs.solve tightens delta until it does).
         gate_eps=args.eps,
+        restart=args.restart,
     )
     solve = (qp, args.solver, rho, tau, args.theta, sigma, stride, delta)
     # The timed run computes nothing for the diagnostics, so that its clock
@@ -1086,7 +1099,13 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
         )
         identical = retraces(trace, replay)
     alpha, c0 = solvers.constants(qp, args.solver, rho, tau)
-    contraction = "deterministic" if args.solver in solvers.WITH_CONSTANTS else "none"
+    # The inner-work bounds are checked only where the constants bound the run.
+    if args.solver not in solvers.WITH_CONSTANTS:
+        contraction = "none"
+    elif not solvers.bound_holds(args.solver, trace.restarts):
+        contraction = "restarted"
+    else:
+        contraction = "deterministic"
     predicted = (
         heuristics.work(
             qp, args.solver, rho, tau, sigma, args.theta, stride, args.eps, setup.oracle
@@ -1152,7 +1171,7 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
             trace.delta_final,
             alpha,
             c0,
-            relative=not exact and contraction != "none",
+            relative=not exact and contraction == "deterministic",
         )
     )
     count = len(trace.steps)

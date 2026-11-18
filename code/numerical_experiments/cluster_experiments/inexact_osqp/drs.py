@@ -222,6 +222,7 @@ def solve(
     seed: int = 0,
     diagnostics: Diagnostics | None = None,
     gate_eps: float | None = None,
+    restart: int = solvers.RESTART,
 ) -> Trace:
     """Run inexact OSQP from ``W_0 = 0`` (see the module docstring).
 
@@ -236,7 +237,7 @@ def solve(
     trace.delta_final = delta
     start_products = qp.products
     clock = time.perf_counter()
-    inner = solvers.make(solver, qp, rho, tau, rank=rank, seed=seed)
+    inner = solvers.make(solver, qp, rho, tau, rank=rank, seed=seed, restart=restart)
     trace.setup_seconds = time.perf_counter() - clock
     trace.setup_products = inner.setup_products
     paused = 0.0

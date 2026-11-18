@@ -147,6 +147,22 @@ class Gmres:
         return self.x0 + y @ self.V[: self.j]
 
 
+def bound_holds(solver: str, restarts: int) -> bool:
+    """Whether ``constants`` bound a run of ``solver`` with ``restarts`` restarts.
+
+    The KKT-system bound holds step by step, so for restarted GMRES too (the
+    paper: "full GMRES or restarted GMRES with any positive restart length");
+    the Schur-complement bound of ``gmres_schur`` is the Chebyshev bound of
+    *unrestarted* GMRES, and a restart voids it (applied cycle by cycle it
+    gains a factor per cycle).  CG does not restart.  A run of
+    ``gmres_schur`` that restarted is labeled ``restarted`` and its inner-work
+    bounds are not checked.
+    """
+    if solver not in WITH_CONSTANTS:
+        return False
+    return not (solver == "gmres_schur" and restarts > 0)
+
+
 def constants(qp: LassoQP, solver: str, rho: float, tau: float) -> tuple[float, float]:
     """``(alpha, C_0)`` with ``||e^j||_H^2 <= C_0 alpha^j ||e^0||_H^2``.
 
@@ -384,11 +400,19 @@ class NystromSchur(CgSchur):
         return r + self.U @ (scaled - coefficients)
 
 
-def make(solver: str, qp: LassoQP, rho: float, tau: float, rank: int = 128, seed=0):
+def make(
+    solver: str,
+    qp: LassoQP,
+    rho: float,
+    tau: float,
+    rank: int = 128,
+    seed=0,
+    restart: int = RESTART,
+):
     if solver == "gmres_kkt":
-        return GmresKKT(qp, rho, tau)
+        return GmresKKT(qp, rho, tau, restart)
     if solver == "gmres_schur":
-        return GmresSchur(qp, rho, tau)
+        return GmresSchur(qp, rho, tau, restart)
     if solver == "cg_schur":
         return CgSchur(qp, rho, tau)
     if solver == "nystrom_schur":

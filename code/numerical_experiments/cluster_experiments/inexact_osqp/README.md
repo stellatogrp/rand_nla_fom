@@ -66,8 +66,12 @@ solves the iteration reproduces OSQP's own updates through
 | `nystrom_schur` | Nystrom-preconditioned CG (Frangella, Tropp, Udell), rank 128 | none claimed |
 
 `k` is the condition number of the Schur complement. GMRES is the earlier
-studies' implementation (restart 200), copied. The tests check each
-contraction bound step by step from a warm start.
+studies' implementation (restart 200 by default, `--restart`), copied. The
+KKT-system bound holds step by step, so restarts keep it; the Schur bound is
+for unrestarted GMRES, so a `gmres_schur` run that restarts is labeled
+`contraction = restarted` and its inner-work bounds are not checked (the
+outer checks still are). The tests check each contraction bound step by step
+from a warm start, and the labeling across several restarts.
 
 ## Heuristics
 

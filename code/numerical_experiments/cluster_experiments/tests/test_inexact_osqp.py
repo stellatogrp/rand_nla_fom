@@ -1048,3 +1048,62 @@ def test_partial_force_never_mixes_studies(tmp_path):
     own.write_text(json.dumps(changed))
     with pytest.raises(SystemExit, match="incompatible"):
         runner.read_tables(directory, "runs")
+
+
+def test_restarted_schur_gmres_is_not_held_to_the_unrestarted_bound(small):
+    """Across several restart boundaries the Chebyshev constants do not apply."""
+    args = runner.build_parser().parse_args(
+        ["--solver", "gmres_schur", "--restart", "2", "--eps", "1e-8"]
+    )
+    config = dict(
+        label="sigma0.01",
+        group="sigma",
+        rho=10.0,
+        tau=0.01,  # ill-conditioned: many steps per subproblem, many restarts
+        sigma=0.01,
+        stride=1,
+        heuristic_seconds=0.0,
+    )
+    row, _ = runner.run_one(args, _Setup(small), "t", config)
+    assert row["converged"] and row["restarts"] >= 3
+    assert row["contraction"] == "restarted"
+    assert math.isnan(row["per_step_violations"]) and math.isnan(row["total_ratio"])
+    # The outer checks do not depend on the inner solver and still run.
+    assert row["decrease_violation"] <= 1e-10 and row["outer_ratio"] <= 1.0
+    # Without restarts the same configuration is checked against its bound.
+    unrestarted = runner.build_parser().parse_args(
+        ["--solver", "gmres_schur", "--eps", "1e-8"]
+    )
+    row, _ = runner.run_one(unrestarted, _Setup(small), "t", config)
+    assert row["restarts"] == 0 and row["contraction"] == "deterministic"
+    assert row["per_step_violations"] == 0
+    # The KKT-system bound holds step by step, so restarts keep it.
+    assert solvers.bound_holds("gmres_kkt", restarts=5)
+    assert not solvers.bound_holds("gmres_schur", restarts=1)
+
+
+def test_osqp_matrix_construction_is_on_the_clock(small, monkeypatch):
+    import time as clock
+
+    qp = small["qp"]
+    original = type(qp).osqp_data
+
+    def slow_data(self):
+        clock.sleep(0.3)
+        return original(self)
+
+    monkeypatch.setattr(type(qp), "osqp_data", slow_data)
+    config = dict(osqp="default", rho=1.0, tau=0.5, heuristic_seconds=0.0)
+    generous = runner.build_parser().parse_args(["--time-limit", "60"])
+    row, _ = runner.run_osqp(generous, _Setup(small), config, dict(label="osqp"))
+    assert row["converged"] and row["setup_seconds"] >= 0.3
+    tight = runner.build_parser().parse_args(["--time-limit", "0.2"])
+    row, _ = runner.run_osqp(tight, _Setup(small), config, dict(label="osqp"))
+    assert row["stopped_by"] == "time_limit" and not row["converged"]
+
+    def failing_data(self):
+        raise MemoryError("lifted matrices")
+
+    monkeypatch.setattr(type(qp), "osqp_data", failing_data)
+    row, _ = runner.run_osqp(generous, _Setup(small), config, dict(label="osqp"))
+    assert row["stopped_by"] == "setup_failed" and "lifted" in row["error"]
