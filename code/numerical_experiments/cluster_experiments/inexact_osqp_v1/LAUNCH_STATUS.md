@@ -82,3 +82,18 @@ KKT system is looser than the Schur bound, and the choice follows it.
 3. Size the other 54 tasks from `stats` of the pilots, submit them with a
    throttle of 8, then `sync down --config slurm/inexact_osqp_v1_results.env`,
    `inexact_osqp.summarize`, and `plots.inexact_osqp`.
+
+## 2026-11-17: pilot submitted
+
+The user reopened the ssh session and approved the upload and the pilot.
+`doctor` passed (no job of this project queued; `/scratch/gpfs` 92% full,
+421 GB free). `sync up --config slurm/inexact_osqp_v1.env` transferred the
+16 files of the dry-run, all new paths (`inexact_osqp/`, `inexact_osqp_v1/`,
+`slurm/inexact_osqp*`). `sbatch --test-only` passed; the pilot asks 12 h
+instead of the 8 h first planned, as a margin for the KKT study.
+
+| Job | What | Array | Memory, time | QoS (assigned) |
+| --- | --- | --- | --- | --- |
+| 17817341 | pilot: seed 0 of each study | `0,10,20,30,40,50%6` | 4 GB, 12:00 | `short` |
+
+The remaining 54 tasks wait for the pilots' `stats` and the user's agreement.
