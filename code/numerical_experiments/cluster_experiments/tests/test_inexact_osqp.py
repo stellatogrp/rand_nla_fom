@@ -1314,3 +1314,38 @@ def test_updates_outside_the_theorem_are_never_a_pass():
         **{k: str(v) for k, v in result.items()},
     )
     assert summarize.checks(row)["decrease"] == "unavailable"
+
+
+def test_a_stalled_update_beyond_sigma_voids_the_outer_and_work_bounds():
+    """The bounds assume every update met the relative test: none can pass here."""
+    from inexact_osqp import summarize
+
+    trace = drs.Trace(
+        accepted_by=["relative", "stalled", "terminal"],
+        e=[0.05, 0.2, 0.0],  # the stalled update achieved s = 0.2 > sigma = 0.1
+        p=[1.0, 1.0, 1.0],
+        e0=[1.0, 1.0, 1.0],
+        zeta=[1.0, 0.5, 0.0],
+        steps=[1, 1, 0],
+        dist=[1.0, 0.9, 0.8, 0.8],
+        residual=[1.0, 0.5, 1e-9],
+    )
+    result = checks.theory_checks(trace, 0.1, 1.6, 1, 1e-8, 0.5, 1.0, True)
+    assert result["assumption_violations"] == 1
+    assert math.isnan(result["outer_ratio"]) and math.isnan(result["total_ratio"])
+    assert math.isnan(result["per_step_violations"])
+    row = dict(
+        group="sigma",
+        converged="True",
+        eps="1e-8",
+        dual_residual="0",
+        primal_residual="0",
+        replay_identical="True",
+        contraction="deterministic",
+        exact_tolerance="",
+        outer_iterations="3",
+        **{k: str(v) for k, v in result.items()},
+    )
+    states = summarize.checks(row)
+    assert states["outer"] == "unavailable" and states["work"] == "unavailable"
+    assert "passed" not in (states["outer"], states["work"])

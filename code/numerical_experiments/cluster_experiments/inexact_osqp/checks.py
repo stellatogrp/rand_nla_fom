@@ -70,7 +70,7 @@ def theory_checks(
     # without the distance after it, or outside the theorem's range of s
     # (decrease_outside), leaves the check incomplete, never passed.
     decrease, ratio = nan, 0.0
-    checked = outside = 0
+    checked = outside = violations_of_assumptions = 0
     largest = 0.0
     for k in updates:
         how = trace.accepted_by[k]
@@ -79,6 +79,11 @@ def theory_checks(
         else:
             s = trace.e[k] / trace.p[k] if trace.p[k] > 0.0 else 0.0
         largest = max(largest, s)
+        # The outer and work bounds assume every update met the relative test
+        # at sigma (relative runs) or lies in the theorem's range (the others):
+        # a stalled update that did not invalidates them for the whole run.
+        if (relative and s > sigma * (1.0 + 1e-12)) or s >= limit:
+            violations_of_assumptions += 1
         if trace.p[k] > 0.0 and s < 1.0:
             ratio = max(
                 ratio,
@@ -106,7 +111,7 @@ def theory_checks(
     dist0 = dist[0] if have_dist else nan
     use = sigma if relative else largest
     bound = nan
-    if have_dist and 0.0 < H.c_relaxed(use, theta):
+    if have_dist and violations_of_assumptions == 0 and 0.0 < H.c_relaxed(use, theta):
         bound = math.floor(dist0**2 / (H.c_relaxed(use, theta) * delta**2))
     row = dict(
         initial_distance=dist0,
@@ -114,6 +119,7 @@ def theory_checks(
         decrease_eligible=len(updates),
         decrease_checked=checked,
         decrease_outside=outside,
+        assumption_violations=violations_of_assumptions,
         ratio_violation=ratio,
         k_delta=k_delta,
         outer_bound=bound,
@@ -129,6 +135,7 @@ def theory_checks(
     residual = trace.residual
     if not (
         relative
+        and violations_of_assumptions == 0
         and sigma > 0.0
         and 0.0 < alpha < 1.0
         and residual

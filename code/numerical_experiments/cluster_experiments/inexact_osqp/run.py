@@ -169,6 +169,7 @@ RUN_FIELDS = KEY_FIELDS + [
     "decrease_eligible",
     "decrease_checked",
     "decrease_outside",
+    "assumption_violations",
     "ratio_violation",
     "k_delta",
     "outer_bound",
