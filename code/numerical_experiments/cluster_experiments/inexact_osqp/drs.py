@@ -229,9 +229,9 @@ def solve(
     With ``gate_eps``, a run converges only when the paper's terminal test
     and the common KKT test of every method (``qp.kkt_residuals`` with the
     multiplier ``nu + rho (Ax - zbar)``, both residuals ``<= gate_eps``)
-    pass; while the KKT test fails, ``delta`` is divided by
-    ``max(10, 2 * miss)`` and the run goes on (``tightenings``,
-    ``delta_final``).
+    pass, both at the same check; when the KKT test fails, ``delta`` drops to
+    ``min(delta / max(10, 2 * miss), zeta / 2)``, below the current ``zeta``,
+    and the run goes on (``tightenings``, ``delta_final``).
     """
     trace = Trace()
     trace.delta_final = delta
@@ -271,6 +271,7 @@ def solve(
             if checks == 1:
                 trace.e0.append(e_norm)
             accepted_by = stop = ""
+            kkt_passed = True  # stays True without a gate
             if now() >= time_limit:
                 # The deadline comes first: a check that ends after it accepts
                 # nothing, not even the terminal test, as run_osqp checks the
@@ -284,10 +285,13 @@ def solve(
                 multiplier = nu + rho * primal  # in the normal cone at zbar
                 dual_norm, primal_norm = qp.kkt_residuals(x, multiplier)
                 miss = max(dual_norm, primal_norm) / gate_eps
-                if miss > 1.0:
-                    delta /= max(10.0, 2.0 * miss)
+                kkt_passed = math.isfinite(miss) and miss <= 1.0
+                if not kkt_passed:
+                    # Tighten below this zeta too, so that the run goes on
+                    # (zeta = 0 implies a zero KKT residual, so this ends).
+                    delta = min(delta / max(10.0, 2.0 * miss), 0.5 * zeta)
                     trace.tightenings += 1
-                    if delta < MIN_DELTA:
+                    if not delta >= MIN_DELTA:
                         stop = "tolerance_not_met"
                 if now() >= time_limit:
                     # The KKT test is on the clock too: a pass that ends after
@@ -295,7 +299,8 @@ def solve(
                     stop = "time_limit"
             if stop:
                 pass
-            elif zeta <= delta:
+            elif zeta <= delta and kkt_passed:
+                # Terminal only with the KKT test passed (when there is one).
                 accepted_by = "terminal"
             elif exact_tolerance is None:
                 if e_norm <= sigma * p_norm:

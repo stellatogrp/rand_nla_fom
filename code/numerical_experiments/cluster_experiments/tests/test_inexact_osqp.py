@@ -1107,3 +1107,23 @@ def test_osqp_matrix_construction_is_on_the_clock(small, monkeypatch):
     monkeypatch.setattr(type(qp), "osqp_data", failing_data)
     row, _ = runner.run_osqp(generous, _Setup(small), config, dict(label="osqp"))
     assert row["stopped_by"] == "setup_failed" and "lifted" in row["error"]
+
+
+@pytest.mark.parametrize("solver", solvers.SOLVERS)
+def test_a_failed_kkt_test_never_ends_in_convergence(solver):
+    """The review's reproducer: tightening once left zeta below the new delta."""
+    import scipy.sparse as sp
+
+    qp = LassoQP(sp.csr_matrix([[100.0]]), np.array([1e-9]), 1e-9)
+    rho, tau, theta, sigma, eps = 100.0, 0.01, 1.6, 0.1, 1e-6
+    delta = heuristics.delta_for(rho, tau, eps, eps)
+    trace = drs.solve(
+        qp, solver, rho, tau, theta, sigma, 1, delta, rank=1, gate_eps=eps
+    )
+    certificate = checks.certificate(qp, trace.x, trace.nu, trace.zbar, rho)
+    # The gate failed at least once (where it used to accept anyway), the run
+    # went on, and it converged only with the KKT test passed.
+    assert trace.tightenings >= 1 and trace.converged
+    assert certificate["dual_residual"] <= eps
+    assert certificate["primal_residual"] <= eps
+    assert trace.delta_final < delta
