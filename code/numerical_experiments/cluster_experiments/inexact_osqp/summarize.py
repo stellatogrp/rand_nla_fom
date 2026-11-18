@@ -129,6 +129,7 @@ HEURISTIC_FIELDS = [
     "spearman",
     "best_seconds_label",
     "best_total_label",
+    "timing_excluded",
 ]
 
 
@@ -348,8 +349,14 @@ def _compare(study, seed, name, against, row, pool, spearman=math.nan) -> dict:
     if not converged or not pool:
         return entry
     best = _best(pool, "inner_steps")
-    fastest = _best(pool, "seconds")
-    fastest_total = _best(pool, "total_seconds")
+    # Times compare only within one timing environment (run.timing_environment):
+    # a run timed on other hardware is excluded from the time ratios (inner
+    # iterations do not depend on it), and counted.
+    environment = row.get("timing_environment")
+    timed = [r for r in pool if r.get("timing_environment") == environment]
+    entry["timing_excluded"] = len(pool) - len(timed)
+    fastest = _best(timed, "seconds")
+    fastest_total = _best(timed, "total_seconds")
     if best is not None and math.isfinite(value):
         entry.update(
             best_label=best["label"],

@@ -139,6 +139,11 @@ proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
   `truth_kkt_*`); otherwise it is recomputed once with ten times the budget,
   and if it still fails the instance stops with an error instead of
   reporting anything built on it.
+- **One timing environment per instance.** Every run and parameter row
+  records its timing environment (host, CPU model, BLAS threads, library
+  versions). An instance is never resumed in another one (rerun it with
+  `--force`), and no time ratio is computed across environments (iteration
+  counts still compare); figures and tables say what they left out.
 - **One provenance per study.** Every instance directory stores the settings
   and source hash it was made with, and aggregation refuses instances whose
   provenance differs from the study's. `--force` reruns instances of an

@@ -185,6 +185,7 @@ RUN_FIELDS = KEY_FIELDS + [
     "osqp_rounds",
     "osqp_eps_abs",
     "error",
+    "timing_environment",
     "hostname",
     "cpu_model",
     "slurm_job_id",
@@ -234,6 +235,7 @@ PARAMETER_FIELDS = [
     "truth_value",
     "truth_support",
     "heuristic_solver",
+    "timing_environment",
     "distance_a",
     "distance_b",
     "distance_c",
@@ -524,6 +526,7 @@ class Setup:
             truth_value=truth.value,
             truth_support=int(np.count_nonzero(self.beta_star)),
             heuristic_solver=self.heuristic_solver,
+            timing_environment=timing_environment(),
             distance_a=self.oracle.a,
             distance_b=self.oracle.b,
             distance_c=self.oracle.c,
@@ -837,8 +840,33 @@ def _thin(count: int, limit: int) -> list[int]:
     return sorted(set(range(head)) | set(spaced.tolist()))
 
 
+TIMING_THREADS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+)
+
+
+def timing_environment() -> str:
+    """What a wall-clock time depends on besides the algorithm.
+
+    The host, its CPU model, the BLAS thread settings, and the numerical
+    libraries.  All timed quantities of one instance (its runs, calibration,
+    and parameter selection) must share it: ``main`` refuses to resume an
+    instance in another environment, and the summaries and figures compute
+    no time ratio across environments.
+    """
+    threads = ",".join(f"{name}={os.environ.get(name, '')}" for name in TIMING_THREADS)
+    return (
+        f"{platform.node()}|{cpu_model()}|{threads}|numpy={np.__version__}"
+        f"|scipy={scipy.__version__}"
+    )
+
+
 def provenance() -> dict:
     return dict(
+        timing_environment=timing_environment(),
         hostname=platform.node(),
         cpu_model=cpu_model(),
         slurm_job_id=os.environ.get("SLURM_JOB_ID", "local"),
@@ -1446,6 +1474,16 @@ def main(argv: list[str] | None = None) -> Path:
             } - {label for s, label in done if s == seed}
             if not pending_labels:
                 continue
+            # One instance is timed in one environment: its stored calibration
+            # and parameter-selection times, and its finished runs, would not
+            # compare with runs timed here.
+            here = timing_environment()
+            if stored[seed].get("timing_environment") != here:
+                raise SystemExit(
+                    f"{name} seed={seed} was timed in another environment "
+                    f"({stored[seed].get('timing_environment')!r}, here {here!r}); "
+                    "rerun the whole seed in one environment with --force"
+                )
         setup = Setup(args, seed, spec, stored.get(seed))
         if seed not in stored:
             row = dict(

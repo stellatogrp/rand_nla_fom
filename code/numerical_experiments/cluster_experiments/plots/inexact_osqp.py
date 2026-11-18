@@ -229,6 +229,7 @@ class Outcomes:
 
     instances: int = 0
     baseline: int = 0
+    mixed: int = 0  # pairs timed in different environments, left out
     ran: dict = field(default_factory=lambda: defaultdict(int))
     converged: dict = field(default_factory=lambda: defaultdict(int))
     ratios: dict = field(default_factory=lambda: defaultdict(list))
@@ -258,8 +259,12 @@ def outcomes(runs: list[dict]) -> Outcomes:
             out.ran[key] += 1
             if _ok(row):
                 out.converged[key] += 1
-                if not math.isnan(base):
-                    out.ratios[key].append(_f(row, "total_seconds") / base)
+                if math.isnan(base):
+                    continue
+                if row.get("timing_environment") != exact.get("timing_environment"):
+                    out.mixed += 1  # timed on other hardware: no ratio
+                    continue
+                out.ratios[key].append(_f(row, "total_seconds") / base)
     return out
 
 
@@ -302,10 +307,15 @@ def _ratio_panel(ax, runs: list[dict], title: str) -> None:
     ax.set_xscale("log")
     ax.set_yticks(range(len(shown)))
     ax.set_yticklabels([name for _, name in reversed(shown)], fontsize=6.5)
+    mixed = (
+        f"; {result.mixed} pairs timed on other hardware left out"
+        if result.mixed
+        else ""
+    )
     ax.set_xlabel(
         "Wall-clock with parameter selection over the near-exact solve\n"
         f"(paired instances; near-exact converged on {result.baseline} "
-        f"of {result.instances})"
+        f"of {result.instances}{mixed})"
     )
     ax.set_title(title)
 

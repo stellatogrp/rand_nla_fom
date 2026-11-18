@@ -1349,3 +1349,38 @@ def test_a_stalled_update_beyond_sigma_voids_the_outer_and_work_bounds():
     states = summarize.checks(row)
     assert states["outer"] == "unavailable" and states["work"] == "unavailable"
     assert "passed" not in (states["outer"], states["work"])
+
+
+def test_an_instance_is_never_timed_in_two_environments(tmp_path, monkeypatch):
+    """Resuming elsewhere is refused; --force reruns the whole seed in one place."""
+    arguments = _tiny(tmp_path, "--groups", "exact", "sigma", "--sigmas", "0.1")
+    directory = runner.main(arguments)
+    runs_path = directory / "seed0" / "runs.csv"
+    lines = runs_path.read_text().splitlines(keepends=True)
+    runs_path.write_text("".join(lines[:-1]))  # one run still to do
+    elsewhere = "node-b|cpu-b"
+    monkeypatch.setattr(runner, "timing_environment", lambda: elsewhere)
+    with pytest.raises(SystemExit, match="another environment"):
+        runner.main(arguments)
+    runner.main([*arguments, "--force"])
+    rows = runner.read_tables(directory, "runs")
+    assert {r["timing_environment"] for r in rows} == {elsewhere}
+    (parameters,) = runner.read_tables(directory, "parameters")
+    assert parameters["timing_environment"] == elsewhere
+
+
+def test_no_time_ratio_across_timing_environments():
+    from inexact_osqp import summarize
+    from plots import inexact_osqp as figures
+
+    rows = [
+        _row("all_oracle", "all", True, 50, 1.0, timing_environment="A"),
+        _row("exact", "exact", True, 200, 10.0, timing_environment="B"),
+    ]
+    entry = next(r for r in summarize.heuristic_rows(rows) if r["against"] == "exact")
+    assert entry["inner_ratio"] == 0.25  # iterations do not depend on hardware
+    assert entry["timing_excluded"] == 1
+    assert "seconds_ratio" not in entry and "total_ratio" not in entry
+    result = figures.outcomes(rows)
+    assert result.mixed == 1 and result.ratios.get("all_oracle", []) == []
+    assert result.converged["all_oracle"] == 1
