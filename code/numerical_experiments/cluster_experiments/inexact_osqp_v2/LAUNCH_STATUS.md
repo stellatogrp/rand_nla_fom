@@ -156,3 +156,25 @@ Next, with the session reopened (`ssh della-gpu`): the dry-run must list
 only `inexact_osqp/`, `inexact_osqp_v2/`, `slurm/inexact_osqp*`, and the
 updated tests; then `sync up`, `sbatch --test-only` through `submit`, and the
 submission of `README.md` once the user agrees.
+
+## 2026-11-18: uploaded; pilot submitted
+
+The user reopened the ssh session and asked for the upload and the pilot.
+`doctor` passed (no job of this project queued; `/scratch/gpfs` 90% full,
+560 GB free). The dry-run listed 15 files, all under `inexact_osqp/`,
+`inexact_osqp_v1/`, `inexact_osqp_v2/`, and `slurm/inexact_osqp*` (the
+tests are not synced; the cluster does not run them), and `sync up`
+transferred them (code at commit `070bee0`). `sbatch --test-only` passed
+(estimated start 2026-11-20 00:31 on `della-i13n25`, partition `cpu`).
+
+| Job | What | Array | Memory, time | QoS (assigned) |
+| --- | --- | --- | --- | --- |
+| 17861868 | pilot: seed 0 of each study | `0,10,20,30,40,50%6` | 4 GB, 12:00 | `short` |
+
+The pilot asks 12 hours, the margin of the `v1` pilot, since the reviewed
+code adds the replays and the OSQP rows of the small study. Its tasks write
+to `results/inexact_osqp_v2/` like the rest of the campaign, so they are
+not rerun. The other 54 tasks wait for the pilot's `stats` and the user's
+agreement (`README.md` has the command, with
+`--array 1-9,11-19,21-29,31-39,41-49,51-59%8`: it leaves out the pilot's
+tasks, which a resubmission on another node would refuse to resume).

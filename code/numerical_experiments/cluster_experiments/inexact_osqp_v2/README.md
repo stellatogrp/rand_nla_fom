@@ -56,13 +56,16 @@ Sizing from the `v1` pilot (seed 0 of each study, pre-review code, Della CPU
 nodes, at most 1.3 GB reported): the `slurm` helper suggested 3:40, 4:40,
 3:25, 0:25, 2:15, and 0:50 for tasks 0, 10, 20, 30, 40, and 50. The reviewed
 code adds the untimed replays and the KKT tests, so every task asks for
-8 hours and 4 GB, one core, at most 8 at a time.
+8 hours and 4 GB, one core, at most 8 at a time, to be revised from the
+`v2` pilot's `stats` (job 17861868, tasks 0, 10, 20, 30, 40, and 50, 12
+hours each). The pilot's tasks belong to the campaign; the rest leaves them
+out, since a seed already timed on one node is not resumed on another.
 
 ```bash
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync up --config slurm/inexact_osqp_v2.env --dry-run
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/inexact_osqp.slurm \
-  --config slurm/inexact_osqp_v2.env --cpus 1 --mem 4G --time 08:00:00 --array 0-59%8 \
-  --job-name rnla-iosqp_v2 \
+  --config slurm/inexact_osqp_v2.env --cpus 1 --mem 4G --time 08:00:00 \
+  --array 1-9,11-19,21-29,31-39,41-49,51-59%8 --job-name rnla-iosqp_v2 \
   --export STUDIES=inexact_osqp_v2/studies.txt --export RESULTS=results/inexact_osqp_v2
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync down --config slurm/inexact_osqp_v2_results.env
 uv run python -m inexact_osqp.summarize --results-dir results/inexact_osqp_v2
