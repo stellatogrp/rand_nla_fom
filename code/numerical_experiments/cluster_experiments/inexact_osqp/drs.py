@@ -74,6 +74,7 @@ class Trace:
     products: int = 0
     restarts: int = 0
     tightenings: int = 0  # terminal tests overruled by the common KKT test
+    kkt_tests: int = 0  # evaluations of the common KKT test (one product each)
     delta_final: float = nan  # the terminal tolerance in force at the end
     zeta: list = field(default_factory=list)  # ||zeta_k||_H at the last check
     e: list = field(default_factory=list)  # ||e_k||_H at the last check
@@ -133,6 +134,22 @@ def check(qp: LassoQP, x, nu, w_x, w_z, rho: float, tau: float) -> Check:
         e=math.sqrt((r_x @ r_x) / tau + rho * (r_z @ r_z)),
         p=math.sqrt(tau * (dx @ dx) + rho * (dz @ dz)),
     )
+
+
+def kkt_test(qp: LassoQP, c: Check, rho: float) -> tuple[float, float]:
+    """The common KKT test (``LassoQP.kkt_residuals``) at a checked pair.
+
+    With the multiplier ``m = nu + rho (Ax - zbar)``, which lies in the normal
+    cone at ``zbar``: ``(||Px + q + A'm||, ||Ax - Pi(Ax + m)||)``.  It reuses
+    the check's ``h = Px + q + A'nu``, ``Ax - zbar``, and ``zbar``, so it
+    costs one product with ``A'`` (counted), and equals
+    ``qp.kkt_residuals(x, m)`` (tested).
+    """
+    multiplier = c.nu + rho * c.primal
+    Ax = c.primal + c.zbar
+    dual = c.h + rho * qp.At(c.primal)
+    natural = Ax - qp.project(Ax + multiplier)
+    return float(np.linalg.norm(dual)), float(np.linalg.norm(natural))
 
 
 class Diagnostics:
@@ -226,12 +243,14 @@ def solve(
 ) -> Trace:
     """Run inexact OSQP from ``W_0 = 0`` (see the module docstring).
 
-    With ``gate_eps``, a run converges only when the paper's terminal test
-    and the common KKT test of every method (``qp.kkt_residuals`` with the
-    multiplier ``nu + rho (Ax - zbar)``, both residuals ``<= gate_eps``)
-    pass, both at the same check; when the KKT test fails, ``delta`` drops to
-    ``min(delta / max(10, 2 * miss), zeta / 2)``, below the current ``zeta``,
-    and the run goes on (``tightenings``, ``delta_final``).
+    With ``gate_eps``, the common KKT test of every method (``kkt_test``,
+    both residuals ``<= gate_eps``) decides convergence, evaluated at a
+    cadence that does not depend on ``rho``, ``tau``, or ``delta``: at every
+    accepted pair and at every pass of the paper's terminal test.  The run
+    stops at its first pass (``accepted_by`` ``kkt``, or ``terminal`` if the
+    terminal test passed too).  When the terminal test passes but the KKT
+    test does not, ``delta`` drops to ``min(delta / max(10, 2 * miss),
+    zeta / 2)`` and the run goes on (``tightenings``, ``delta_final``).
     """
     trace = Trace()
     trace.delta_final = delta
@@ -271,48 +290,49 @@ def solve(
             if checks == 1:
                 trace.e0.append(e_norm)
             accepted_by = stop = ""
-            kkt_passed = True  # stays True without a gate
             if now() >= time_limit:
                 # The deadline comes first: a check that ends after it accepts
                 # nothing, not even the terminal test, as run_osqp checks the
                 # deadline before the certificate.
                 stop = "time_limit"
-            elif zeta <= delta and gate_eps is not None:
-                # The paper's terminal test passed; the common KKT test
-                # (qp.kkt_residuals, on the clock) decides.  If it fails, the
-                # run goes on with a tighter delta, as OSQP goes on with a
-                # tighter eps_abs.
-                multiplier = nu + rho * primal  # in the normal cone at zbar
-                dual_norm, primal_norm = qp.kkt_residuals(x, multiplier)
-                miss = max(dual_norm, primal_norm) / gate_eps
-                kkt_passed = math.isfinite(miss) and miss <= 1.0
-                if not kkt_passed:
-                    # Tighten below this zeta too, so that the run goes on
-                    # (zeta = 0 implies a zero KKT residual, so this ends).
-                    delta = min(delta / max(10.0, 2.0 * miss), 0.5 * zeta)
-                    trace.tightenings += 1
-                    if not delta >= MIN_DELTA:
-                        stop = "tolerance_not_met"
-                if now() >= time_limit:
-                    # The KKT test is on the clock too: a pass that ends after
-                    # the deadline is censored, as in run_osqp.
-                    stop = "time_limit"
-            if stop:
-                pass
-            elif zeta <= delta and kkt_passed:
-                # Terminal only with the KKT test passed (when there is one).
-                accepted_by = "terminal"
-            elif exact_tolerance is None:
-                if e_norm <= sigma * p_norm:
-                    accepted_by = "relative"
             else:
-                if reference is None:
-                    reference = math.sqrt(
-                        tau * float((w_x - qp.q / tau) @ (w_x - qp.q / tau))
-                        + rho * float(w_z @ w_z)
-                    )
-                if e_norm <= exact_tolerance * max(reference, 1.0):
-                    accepted_by = "exact"
+                terminal = zeta <= delta
+                if exact_tolerance is None:
+                    update = "relative" if e_norm <= sigma * p_norm else ""
+                else:
+                    if reference is None:
+                        reference = math.sqrt(
+                            tau * float((w_x - qp.q / tau) @ (w_x - qp.q / tau))
+                            + rho * float(w_z @ w_z)
+                        )
+                    exact_enough = e_norm <= exact_tolerance * max(reference, 1.0)
+                    update = "exact" if exact_enough else ""
+                if gate_eps is None:
+                    accepted_by = "terminal" if terminal else update
+                elif terminal or update:
+                    # The common KKT test, at a fixed cadence independent of
+                    # rho, tau, and delta: every accepted pair and every pass of
+                    # the terminal test (on the clock, one product).  The run
+                    # stops at its first pass.
+                    dual_norm, primal_norm = kkt_test(qp, c, rho)
+                    trace.kkt_tests += 1
+                    miss = max(dual_norm, primal_norm) / gate_eps
+                    if now() >= time_limit:
+                        # A pass that ends after the deadline is censored.
+                        stop = "time_limit"
+                    elif math.isfinite(miss) and miss <= 1.0:
+                        accepted_by = "terminal" if terminal else "kkt"
+                    else:
+                        if terminal:
+                            # The paper's test passed without the common one:
+                            # tighten below this zeta, so that the run goes on
+                            # (zeta = 0 implies a zero KKT residual).
+                            delta = min(delta / max(10.0, 2.0 * miss), 0.5 * zeta)
+                            trace.tightenings += 1
+                            if not delta >= MIN_DELTA:
+                                stop = "tolerance_not_met"
+                        if not stop:
+                            accepted_by = update  # an update, or more inner work
             if not (accepted_by or stop):
                 if trace.inner_steps + inner.steps - steps_before >= max_inner:
                     stop = "inner_limit"
@@ -340,7 +360,9 @@ def solve(
         trace.dual_residual.append(float(pause_for(np.linalg.norm, h)))
         trace.primal_residual.append(float(pause_for(np.linalg.norm, primal)))
         trace.elapsed.append(now())
-        if accepted_by == "terminal":
+        if accepted_by in ("terminal", "kkt"):
+            # "kkt": the common test passed at an accepted pair before the
+            # paper's terminal test; the run stops there, without an update.
             trace.converged = True
             trace.stopped_by = "converged"
             break

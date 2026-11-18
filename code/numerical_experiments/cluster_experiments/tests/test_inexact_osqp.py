@@ -293,8 +293,13 @@ def test_inexact_osqp_converges_and_checks_hold(small, solver, theta):
     )
     assert certificate["dual_residual"] <= eps
     assert certificate["primal_residual"] <= eps
-    # The paper's terminal quantities, at the tolerance in force at the end.
-    assert certificate["h_residual"] <= trace.delta_final * math.sqrt(tau) * (1 + 1e-9)
+    # A run stops at the first pass of the common test: by the paper's terminal
+    # test (then its quantities are within the tolerance in force at the end)
+    # or earlier, at an accepted pair.
+    assert trace.accepted_by[-1] in ("terminal", "kkt")
+    if trace.accepted_by[-1] == "terminal":
+        bound = trace.delta_final * math.sqrt(tau) * (1 + 1e-9)
+        assert certificate["h_residual"] <= bound
     assert certificate["objective_error"] < 1e-7
     alpha, c0 = solvers.constants(qp, solver, rho, tau)
     result = checks.theory_checks(
@@ -797,9 +802,7 @@ def test_the_deadline_comes_before_the_terminal_test(small, monkeypatch):
 
 def test_a_kkt_test_that_crosses_the_deadline_is_censored(small, monkeypatch):
     """The common KKT test is on the clock: a pass that ends late is censored."""
-    import copy
-
-    qp = copy.copy(small["qp"])
+    qp = small["qp"]
     now = [0.0]
     real = drs.check
 
@@ -808,13 +811,13 @@ def test_a_kkt_test_that_crosses_the_deadline_is_censored(small, monkeypatch):
         c.zeta = 0.0  # the paper's terminal test passes at once
         return c
 
-    def slow_kkt(x, y):
+    def slow_kkt(qp, c, rho):
         now[0] += 2.0  # the KKT test takes 2 s of the fake clock, and passes
         return 0.0, 0.0
 
     monkeypatch.setattr(drs.time, "perf_counter", lambda: now[0])
     monkeypatch.setattr(drs, "check", terminal)
-    qp.kkt_residuals = slow_kkt
+    monkeypatch.setattr(drs, "kkt_test", slow_kkt)
     trace = drs.solve(
         qp, "gmres_schur", 1.0, 0.5, 1.6, 0.1, 1, 1e-8, time_limit=1.0, gate_eps=1e-8
     )
@@ -1384,3 +1387,37 @@ def test_no_time_ratio_across_timing_environments():
     result = figures.outcomes(rows)
     assert result.mixed == 1 and result.ratios.get("all_oracle", []) == []
     assert result.converged["all_oracle"] == 1
+
+
+def test_the_kkt_test_at_a_check_equals_the_full_residual(small):
+    qp = small["qp"]
+    rho, tau = 0.7, 1.3
+    rng = np.random.default_rng(9)
+    x, nu = rng.standard_normal(qp.n), rng.standard_normal(qp.mc)
+    w_x, w_z = rng.standard_normal(qp.n), rng.standard_normal(qp.mc)
+    c = drs.check(qp, x, nu, w_x, w_z, rho, tau)
+    before = qp.products
+    fast = drs.kkt_test(qp, c, rho)
+    assert qp.products - before == 1  # one product with A'
+    full = qp.kkt_residuals(x, c.nu + rho * c.primal)
+    assert np.allclose(fast, full, rtol=1e-12, atol=1e-12)
+
+
+def test_convergence_is_the_first_pass_of_the_common_test():
+    """The review's case: the common target is met long before the terminal test."""
+    import scipy.sparse as sp
+
+    qp = LassoQP(sp.eye(2, format="csr"), np.array([1.0, 2.0]), 0.1)
+    rho = tau = 100.0
+    eps = 1e-5
+    delta = heuristics.delta_for(rho, tau, eps, eps)
+    trace = drs.solve(
+        qp, "cg_schur", rho, tau, 1.6, 0.1, 1, delta, max_outer=2130, gate_eps=eps
+    )
+    # The KKT target held within 2,130 outer iterations: the run stops there,
+    # converged, instead of over-solving to the rho-dependent terminal test.
+    assert trace.converged and trace.accepted_by[-1] in ("kkt", "terminal")
+    certificate = checks.certificate(qp, trace.x, trace.nu, trace.zbar, rho)
+    assert certificate["dual_residual"] <= eps
+    assert certificate["primal_residual"] <= eps
+    assert trace.kkt_tests >= 1
