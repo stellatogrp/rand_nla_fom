@@ -25,10 +25,16 @@ baseline: OSQP's own iteration, reordered, with the linear system solved to
 rounding.  An inner solver that cannot make progress (its Krylov space holds
 the solution) has its pair accepted as ``stalled``.
 
-The clock counts the algorithm (inner solver setup, checks, inner
-iterations, updates).  The diagnostics (``Diagnostics``: the distance to the
-reference fixed point and ``||R(W_k)||_H`` by an exact solve) run with the
-clock paused and their products uncounted.
+With ``gate_eps`` the terminal test alone does not stop the method: the
+common KKT test of every method must also pass (``solve``), and the deadline
+is checked before any acceptance.
+
+The clock counts the algorithm (inner solver setup, checks, the KKT test,
+inner iterations, updates) and must stay within ``time_limit``.  The
+diagnostics (``Diagnostics``: the distance to the reference fixed point and
+``||R(W_k)||_H`` by a certified exact solve) run with the clock paused and
+their products uncounted; ``run.run_one`` uses them only in an untimed
+replay.
 """
 
 from __future__ import annotations
@@ -51,6 +57,8 @@ EXACT_RTOL = 1e-13
 EXACT_ACCEPT = 1e-12
 EXACT_ITERATIONS = 5_000
 EXACT_RETRY_ITERATIONS = 50_000
+# The smallest terminal tolerance a KKT-gated run may tighten to.
+MIN_DELTA = 1e-300
 
 
 @dataclass
@@ -65,6 +73,8 @@ class Trace:
     inner_steps: int = 0
     products: int = 0
     restarts: int = 0
+    tightenings: int = 0  # terminal tests overruled by the common KKT test
+    delta_final: float = nan  # the terminal tolerance in force at the end
     zeta: list = field(default_factory=list)  # ||zeta_k||_H at the last check
     e: list = field(default_factory=list)  # ||e_k||_H at the last check
     p: list = field(default_factory=list)  # ||e_k - zeta_k||_H
@@ -211,9 +221,19 @@ def solve(
     rank: int = 128,
     seed: int = 0,
     diagnostics: Diagnostics | None = None,
+    gate_eps: float | None = None,
 ) -> Trace:
-    """Run inexact OSQP from ``W_0 = 0`` (see the module docstring)."""
+    """Run inexact OSQP from ``W_0 = 0`` (see the module docstring).
+
+    With ``gate_eps``, a run converges only when the paper's terminal test
+    and the common KKT test of every method (``qp.kkt_residuals`` with the
+    multiplier ``nu + rho (Ax - zbar)``, both residuals ``<= gate_eps``)
+    pass; while the KKT test fails, ``delta`` is divided by
+    ``max(10, 2 * miss)`` and the run goes on (``tightenings``,
+    ``delta_final``).
+    """
     trace = Trace()
+    trace.delta_final = delta
     start_products = qp.products
     clock = time.perf_counter()
     inner = solvers.make(solver, qp, rho, tau, rank=rank, seed=seed)
@@ -255,6 +275,21 @@ def solve(
                 # nothing, not even the terminal test, as run_osqp checks the
                 # deadline before the certificate.
                 stop = "time_limit"
+            elif zeta <= delta and gate_eps is not None:
+                # The paper's terminal test passed; the common KKT test
+                # (qp.kkt_residuals, on the clock) decides.  If it fails, the
+                # run goes on with a tighter delta, as OSQP goes on with a
+                # tighter eps_abs.
+                multiplier = nu + rho * primal  # in the normal cone at zbar
+                dual_norm, primal_norm = qp.kkt_residuals(x, multiplier)
+                miss = max(dual_norm, primal_norm) / gate_eps
+                if miss > 1.0:
+                    delta /= max(10.0, 2.0 * miss)
+                    trace.tightenings += 1
+                    if delta < MIN_DELTA:
+                        stop = "tolerance_not_met"
+            if stop:
+                pass
             elif zeta <= delta:
                 accepted_by = "terminal"
             elif exact_tolerance is None:
@@ -312,6 +347,7 @@ def solve(
     trace.seconds = now()
     trace.products = qp.products - start_products
     trace.restarts = inner.restarts
+    trace.delta_final = delta
     trace.x, trace.nu, trace.zbar, trace.h = x, nu, zbar, h
     trace.w_x, trace.w_z = w_x, w_z
     return trace

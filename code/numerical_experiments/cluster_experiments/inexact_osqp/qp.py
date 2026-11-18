@@ -148,6 +148,30 @@ class LassoQP:
         lam_min = rho if rho <= 1.0 else min(small, rho)
         return lam_min, lam_max
 
+    # -- the common KKT certificate -------------------------------------------
+
+    def kkt_residuals(self, x: Array, y: Array) -> tuple[float, float]:
+        """The natural-map KKT residual ``(||Px + q + A'y||, ||Ax - Pi(Ax + y)||)``.
+
+        The common, parameter-independent optimality test of every method
+        (two products, counted).  Both vanish exactly at the KKT points of the
+        QP: ``Pi(v) = z`` if and only if ``v - z`` is in the normal cone at
+        ``z`` (the characterization of the projection), so ``Ax = Pi(Ax + y)``
+        if and only if ``Ax`` is feasible and ``y`` is in the normal cone
+        there.  The second residual measures primal feasibility and the
+        normal-cone (complementarity and sign) conditions together,
+        continuously, with the unit step for every method instead of each
+        method's ``rho``.  If ``y`` is in the normal cone at some feasible
+        ``z``, it is at most ``2 ||Ax - z||`` (``Pi`` is nonexpansive and
+        ``Pi(z + y) = z``).
+        """
+        Ax = self.A(x)
+        dual = self.P(x) + self.q + self.At(y)
+        return (
+            float(np.linalg.norm(dual)),
+            float(np.linalg.norm(Ax - self.project(Ax + y))),
+        )
+
     # -- solutions and certificates ------------------------------------------
 
     def objective(self, x: Array) -> float:

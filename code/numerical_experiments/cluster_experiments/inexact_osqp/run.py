@@ -37,17 +37,20 @@ without verified constants (``nystrom_schur``) uses the choice made for
 ``sigma < min(1, (2-theta)/theta)``; grid values beyond it are dropped (and
 recorded in ``settings.json``).
 
-Every run starts from ``W_0 = 0`` and stops when ``||zeta||_H <= delta`` with
-``delta = min(eps/sqrt(tau), sqrt(rho) eps)``, which certifies
-``||h|| <= eps`` and ``||A x - zbar|| <= eps`` for every pair, or at a budget.
-The OSQP package rows use its direct (QDLDL) solve; they count as converged
-when the common certificate holds (``checks.certificate``: ``||Px + q +
-A'y|| <= eps`` with the returned multiplier and the distance of ``Ax`` to the
-constraint set ``<= eps``, Euclidean norms, which every converged inexact run
-also meets).  OSQP stops on infinity norms, so it continues from its own
-iterate with a tighter ``eps_abs`` until the certificate holds or the budget
-is spent (``run_osqp``).  ``osqp_fixed`` uses one scalar ``rho`` on every
-row (``osqp_options``).
+Every inexact run starts from ``W_0 = 0`` with the paper's terminal test
+``||zeta||_H <= delta``, ``delta = min(eps/sqrt(tau), sqrt(rho) eps)``
+(``||h|| <= eps`` and ``||A x - zbar|| <= eps`` with ``nu``, the paper's
+criterion), and stops there or at a budget.  But every run, of every
+method, counts as converged only when the common KKT
+test holds (``LassoQP.kkt_residuals``, the natural-map residual: with the
+multiplier ``y`` the method certifies, ``||Px + q + A'y|| <= eps`` and
+``||Ax - Pi(Ax + y)|| <= eps`` in Euclidean norms, whatever ``rho`` and
+``tau``).
+Inexact OSQP goes on with a tighter ``delta`` when its terminal test passes
+but the KKT test does not (``tightenings``); the OSQP package rows (direct
+QDLDL solve), which stop on infinity norms, go on from their own iterate with
+a tighter ``eps_abs`` (``run_osqp``).  ``osqp_fixed`` uses one scalar
+``rho`` on every row (``osqp_options``).
 
 Timing.  ``seconds`` is setup-inclusive algorithm time for every method (the
 inner solver's setup, such as the Nystrom sketch; OSQP's factorization),
@@ -112,6 +115,8 @@ RUN_FIELDS = KEY_FIELDS + [
     "tau",
     "eps",
     "delta",
+    "delta_final",
+    "tightenings",
     "exact_tolerance",
     "converged",
     "stopped_by",
@@ -812,7 +817,7 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     ``max(10, 2 * miss)`` (``miss``: the factor by which the certificate was
     missed), until it passes or the budget is spent.  Every round is
     charged, with the two Euclidean residuals that decide whether to go on
-    (``checks.residuals``, as an inexact run's checks are charged); the
+    (``LassoQP.kkt_residuals``, as an inexact run's checks are charged); the
     reporting columns are computed after the clock stops.
 
     The budget is the one of every run: ``--time-limit`` seconds from the
@@ -876,7 +881,7 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         if x is None or not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
             stopped_by = "solver_failed"
             break
-        h_norm, primal_norm = checks.residuals(qp, x, y)
+        h_norm, primal_norm = qp.kkt_residuals(x, y)
         miss = max(h_norm, primal_norm) / args.eps
         remaining = deadline - time.perf_counter()
         if remaining < 0.0 or "time limit" in status:
@@ -951,6 +956,9 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
         max_inner_per_outer=args.max_inner_per_outer,
         rank=args.rank,
         seed=setup.seed,
+        # Converged means the common KKT test of every method passed, not only
+        # the paper's terminal test (drs.solve tightens delta until it does).
+        gate_eps=args.eps,
     )
     solve = (qp, args.solver, rho, tau, args.theta, sigma, stride, delta)
     # The timed run computes nothing for the diagnostics, so that its clock
@@ -1002,6 +1010,8 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
         tau=tau,
         eps=args.eps,
         delta=delta,
+        delta_final=trace.delta_final,
+        tightenings=trace.tightenings,
         exact_tolerance=args.near_exact_tolerance if exact else "",
         converged=trace.converged,
         stopped_by=trace.stopped_by,
@@ -1033,13 +1043,16 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
     )
     # Without a replay (the grid by default) there is no distance to the
     # reference fixed point and no ||R(W_k)||: those checks are nan.
+    # The bounds use the terminal tolerance in force at the end: every earlier
+    # accepted iterate failed the terminal test at it too.
+    observed_delta = (replay if replay is not None else trace).delta_final
     row.update(
         checks.theory_checks(
             replay if replay is not None else trace,
             sigma,
             args.theta,
             stride,
-            delta,
+            observed_delta,
             alpha,
             c0,
             relative=not exact and contraction != "none",

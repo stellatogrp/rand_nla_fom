@@ -156,52 +156,42 @@ def theory_checks(
     return row
 
 
-def residuals(qp: LassoQP, x, y) -> tuple[float, float]:
-    """``(||Px + q + A'y||, ||Ax - Pi(Ax)||)``: the common certificate alone.
-
-    Two products, counted (it is the stopping check of the OSQP rows, timed
-    and counted as an inexact run's checks are).
-    """
-    Ax = qp.A(x)
-    h = qp.P(x) + qp.q + qp.At(y)
-    return float(np.linalg.norm(h)), float(np.linalg.norm(Ax - qp.project(Ax)))
-
-
 def certificate(
     qp: LassoQP, x, y, zbar=None, rho: float | None = None, reference=None
 ) -> dict:
     """The returned point against the QP and the LASSO (off the clock).
 
-    The common certificate, the same quantities for every method:
+    The common certificate, the same test for every method and every
+    parameter (``LassoQP.kkt_residuals``, the natural-map KKT residual):
+    with the multiplier the method certifies, ``m`` (``nu + rho (Ax - zbar)``
+    for inexact OSQP, which lies in the normal cone at ``zbar``, the ``V`` of
+    ``eq:osqp-graph-points``; OSQP's ``y``),
 
-    ``h_residual``
-        ``||P x + q + A'y||`` with the multiplier ``y`` the method returns
-        (``nu`` for inexact OSQP, OSQP's ``y``), in the Euclidean norm;
+    ``dual_residual``
+        ``||Px + q + A'm||``;
     ``primal_residual``
-        ``||A x - Pi(A x)||``, the Euclidean distance of ``A x`` to the
-        constraint set.
+        ``||Ax - Pi(Ax + m)||``: zero exactly when ``Ax`` is feasible and
+        ``m`` is in the normal cone there.
 
-    A run passes it when both are at most ``eps``.  Inexact OSQP's terminal
-    test bounds ``||A x - zbar||`` with ``zbar = Pi(A x + nu/rho)``, which is
-    at least the distance (``terminal_primal``), so its runs pass whenever
-    they stop by the terminal test.  ``dual_residual`` uses the multiplier
-    ``nu + rho (A x - zbar)``, which lies in the normal cone at ``zbar``
-    (``V`` of ``eq:osqp-graph-points``); for OSQP, whose ``y`` already lies
-    in the normal cone at its own ``z``, it equals ``h_residual``.  The LASSO
-    columns (objective error, natural residual, solution error) need no
-    multiplier and compare every method directly.
+    A run passes when both are at most ``eps``, whatever ``rho`` and ``tau``
+    were.  The paper's terminal quantities are
+    kept apart: ``h_residual = ||Px + q + A'nu||`` and ``terminal_primal =
+    ||Ax - zbar||`` (inexact OSQP only; with ``nu`` outside the normal cone
+    they can be small while the KKT residual is ``rho`` times larger, which
+    is why the runs are gated on the common test).  The LASSO columns
+    (objective error, natural residual, solution error) need no multiplier.
     """
     reference = reference or {}
     before = qp.products
     Ax = qp.A(x)
-    h = qp.P(x) + qp.q + qp.At(y)
     if zbar is not None:
-        projected = y + rho * (Ax - zbar)
-        dual = float(np.linalg.norm(qp.P(x) + qp.q + qp.At(projected)))
+        h = float(np.linalg.norm(qp.P(x) + qp.q + qp.At(y)))
         terminal = float(np.linalg.norm(Ax - zbar))
+        multiplier = y + rho * (Ax - zbar)
     else:
-        dual = float(np.linalg.norm(h))
-        terminal = nan
+        h = terminal = nan
+        multiplier = y
+    dual, primal = qp.kkt_residuals(x, multiplier)
     qp.products = before
     d = qp.d
     beta = x[:d] - x[d : 2 * d]
@@ -209,10 +199,10 @@ def certificate(
     star = reference.get("value", nan)
     beta_star = reference.get("beta")
     return dict(
-        h_residual=float(np.linalg.norm(h)),
-        primal_residual=float(np.linalg.norm(Ax - qp.project(Ax))),
-        terminal_primal=terminal,
         dual_residual=dual,
+        primal_residual=primal,
+        h_residual=h,
+        terminal_primal=terminal,
         bound_violation=float(np.linalg.norm(np.minimum(x[: 2 * d], 0.0))),
         lasso_residual=qp.lasso_residual(x),
         lasso_objective=value,

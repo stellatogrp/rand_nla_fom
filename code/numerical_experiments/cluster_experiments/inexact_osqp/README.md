@@ -92,13 +92,19 @@ proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
 ## Measurement rules
 
 - **One accuracy target for every method.** A run counts as converged only
-  if `||Px + q + A'y|| <= eps` (with the multiplier it returns) and the
-  distance of `Ax` to the constraint set is at most `eps`, in Euclidean
-  norms (`checks.certificate`). Inexact OSQP's terminal test implies both.
-  OSQP stops on infinity norms, so its rows continue from their own iterate
-  with a tighter `eps_abs` until the certificate holds or the budget is
-  spent, every round charged. The LASSO objective error and natural
-  residual are reported for every run as multiplier-free checks.
+  if a KKT test independent of the method and of `(rho, tau)` passes: with
+  the multiplier `y` the method certifies (inexact OSQP: `nu + rho (Ax -
+  zbar)`, which is in the normal cone at `zbar`; OSQP: its `y`),
+  `||Px + q + A'y|| <= eps` and `||Ax - Pi(Ax + y)|| <= eps` in Euclidean
+  norms (`LassoQP.kkt_residuals`, the natural-map residual: zero exactly at
+  a KKT point, no sign thresholds, the same unit step for every method).
+  The paper's terminal test does not imply it
+  (with `nu` outside the normal cone the KKT residual can be `rho` times
+  larger), so a run whose terminal test passes while the KKT test fails
+  goes on with a tighter `delta` (`tightenings`), and OSQP, which stops on
+  infinity norms, goes on with a tighter `eps_abs` (`osqp_rounds`); both
+  tests are timed, every round charged. The LASSO objective error and
+  natural residual are reported for every run as multiplier-free checks.
 - **`osqp_fixed` is the paper's iteration.** One scalar `rho` on every row
   (`rho_is_vec = False`), no adaptation, no scaling; a test checks its
   iterates against `eq:osqp-consensus-updates`.

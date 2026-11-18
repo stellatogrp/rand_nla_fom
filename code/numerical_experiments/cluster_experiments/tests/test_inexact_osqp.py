@@ -270,7 +270,17 @@ def test_inexact_osqp_converges_and_checks_hold(small, solver, theta):
     delta = heuristics.delta_for(rho, tau, eps, eps)
     diagnostics = drs.Diagnostics(qp, rho, tau, small["x"], small["y"], exact=True)
     trace = drs.solve(
-        qp, solver, rho, tau, theta, sigma, 2, delta, rank=8, diagnostics=diagnostics
+        qp,
+        solver,
+        rho,
+        tau,
+        theta,
+        sigma,
+        2,
+        delta,
+        rank=8,
+        diagnostics=diagnostics,
+        gate_eps=eps,
     )
     assert trace.converged
     certificate = checks.certificate(
@@ -281,11 +291,21 @@ def test_inexact_osqp_converges_and_checks_hold(small, solver, theta):
         rho,
         dict(value=small["value"], beta=small["beta"]),
     )
-    assert certificate["h_residual"] <= eps and certificate["primal_residual"] <= eps
+    assert certificate["dual_residual"] <= eps
+    assert certificate["primal_residual"] <= eps
+    # The paper's terminal quantities, at the tolerance in force at the end.
+    assert certificate["h_residual"] <= trace.delta_final * math.sqrt(tau) * (1 + 1e-9)
     assert certificate["objective_error"] < 1e-7
     alpha, c0 = solvers.constants(qp, solver, rho, tau)
     result = checks.theory_checks(
-        trace, sigma, theta, 2, delta, alpha, c0, relative=solver != "nystrom_schur"
+        trace,
+        sigma,
+        theta,
+        2,
+        trace.delta_final,
+        alpha,
+        c0,
+        relative=solver != "nystrom_schur",
     )
     assert result["decrease_violation"] <= 1e-10
     assert result["ratio_violation"] <= 1e-10
@@ -466,7 +486,7 @@ def test_osqp_rows_meet_the_common_certificate(small, kind):
     config = dict(osqp=kind, rho=1.0, tau=0.5, heuristic_seconds=0.25)
     row, _ = runner.run_osqp(args, _Setup(small), config, dict(label=kind))
     assert row["converged"] and row["stopped_by"] == "converged"
-    assert row["h_residual"] <= 1e-10 and row["primal_residual"] <= 1e-10
+    assert row["dual_residual"] <= 1e-10 and row["primal_residual"] <= 1e-10
     assert row["osqp_rounds"] >= 1 and row["osqp_eps_abs"] <= 1e-10
     # Setup-inclusive, like an inexact run's seconds.
     assert math.isclose(row["seconds"], row["setup_seconds"] + row["solve_seconds"])
@@ -482,11 +502,11 @@ def test_osqp_continues_when_infinity_norms_pass_but_euclidean_do_not(small):
     x, y = _osqp_iterates(qp, dict(options, check_termination=25), 100_000)
     first = checks.certificate(qp, x, y)
     # The first stop of OSQP alone would fail the common certificate ...
-    assert max(first["h_residual"], first["primal_residual"]) > 1e-10
+    assert max(first["dual_residual"], first["primal_residual"]) > 1e-10
     row, _ = runner.run_osqp(args, _Setup(small), config, dict(label="fixed"))
     # ... so the row continues, tighter, and passes it with every round charged.
     assert row["converged"] and row["osqp_rounds"] > 1
-    assert row["h_residual"] <= 1e-10 and row["primal_residual"] <= 1e-10
+    assert row["dual_residual"] <= 1e-10 and row["primal_residual"] <= 1e-10
 
 
 def _row(label, group, converged, inner, seconds, heuristic=0.0, **extra):
@@ -809,3 +829,45 @@ def test_unavailable_residuals_are_never_counted_as_violations(small):
             "total_ratio"
         ]
     )
+
+
+def test_natural_map_kkt_residual(small):
+    """Zero at the KKT pair, robust to rounding, and bounded by complementary pairs."""
+    qp, x, y = small["qp"], small["x"], small["y"]
+    dual, primal = qp.kkt_residuals(x, y)
+    assert dual < 1e-10 and primal < 1e-10
+    # Rounding-size multipliers on active bounds do not inflate the residual
+    # (a sign-based pairing would put z = 0 there and report ||Ax||).
+    noisy = y.copy()
+    active = np.flatnonzero(qp.A(x)[qp.m :] > 1e-3) + qp.m
+    noisy[active] = -1e-17
+    assert qp.kkt_residuals(x, noisy)[1] < 1e-10
+    # For a multiplier in the normal cone at a feasible z, the second residual
+    # is at most 2 ||Ax - z||.
+    rng = np.random.default_rng(7)
+    shifted = x + 1e-3 * rng.standard_normal(qp.n)
+    Ax = qp.A(shifted)
+    z = qp.project(Ax + y)
+    m_cone = (Ax + y) - z  # in the normal cone at z
+    assert qp.kkt_residuals(shifted, m_cone)[1] <= 2 * np.linalg.norm(Ax - z) + 1e-12
+
+
+def test_the_kkt_gate_holds_where_the_terminal_test_alone_does_not():
+    """The review's scalar case: rho = 100, tau = 0.01 in the default grid."""
+    import scipy.sparse as sp
+
+    qp = LassoQP(sp.csr_matrix([[1.0]]), np.array([1.0]), 0.1)
+    rho, tau, theta, sigma, eps = 100.0, 0.01, 1.6, 0.1, 1e-8
+    delta = heuristics.delta_for(rho, tau, eps, eps)
+    plain = drs.solve(qp, "cg_schur", rho, tau, theta, sigma, 1, delta)
+    gated = drs.solve(qp, "cg_schur", rho, tau, theta, sigma, 1, delta, gate_eps=eps)
+    reference = dict(value=0.5 * 0.1**2 + 0.1 * 0.9, beta=np.array([0.9]))
+    alone = checks.certificate(qp, plain.x, plain.nu, plain.zbar, rho, reference)
+    held = checks.certificate(qp, gated.x, gated.nu, gated.zbar, rho, reference)
+    # The paper's terminal test passes with a KKT residual far above eps ...
+    assert plain.converged and alone["h_residual"] <= eps
+    assert alone["dual_residual"] > 10 * eps
+    # ... the gate goes on, tighter, until the common KKT test holds.
+    assert gated.converged and gated.tightenings >= 1
+    assert held["dual_residual"] <= eps and held["primal_residual"] <= eps
+    assert held["lasso_residual"] <= 10 * eps

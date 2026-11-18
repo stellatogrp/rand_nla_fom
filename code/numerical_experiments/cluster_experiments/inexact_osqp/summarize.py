@@ -10,10 +10,13 @@ instances; ``converged`` counts them), with five checks per run:
 
 * ``converged``: the terminal test stopped the run (OSQP rows: the common
   certificate was met within the budget);
-* ``certificate``: the common certificate of ``checks.certificate``,
-  ``||P x + q + A'y|| <= eps`` with the returned multiplier and
-  ``||A x - Pi(A x)|| <= eps``, in Euclidean norms, up to a relative
-  ``1e-6`` (inexact OSQP's terminal test implies it);
+* ``certificate``: the common KKT certificate of ``checks.certificate``
+  (the natural-map residual of ``LassoQP.kkt_residuals``),
+  ``dual_residual = ||P x + q + A'm|| <= eps`` and ``primal_residual =
+  ||A x - Pi(A x + m)|| <= eps`` with the method's multiplier ``m``,
+  Euclidean norms, up to a relative ``1e-6``; independent of the method and
+  of ``(rho, tau)``, and the gate every run is held to
+  (``drs.solve(gate_eps=...)``, ``run_osqp``);
 * ``decrease``: the relaxed one-step decrease toward the reference fixed
   point and the update bound hold at every accepted update, up to ``1e-10``;
 * ``outer``: the outer bound ``K_delta <= d_H^2 / (c delta^2)`` holds;
@@ -135,7 +138,7 @@ def checks(row: dict) -> dict:
     eps = _float(row, "eps")
     converged = _true(row, "converged")
     certificate = (
-        _float(row, "h_residual") <= eps * (1 + 1e-6)
+        _float(row, "dual_residual") <= eps * (1 + 1e-6)
         and _float(row, "primal_residual") <= eps * (1 + 1e-6)
         if converged
         else False
