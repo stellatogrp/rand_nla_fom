@@ -411,9 +411,10 @@ def test_settings_change_is_refused(tmp_path):
         runner.main([*base, "--eps", "1e-6"])
 
 
-def test_campaign_v1_task_list():
+@pytest.mark.parametrize("campaign", ["inexact_osqp_v1", "inexact_osqp_v2"])
+def test_campaign_task_list(campaign):
     """Every line parses; the seeds of a study share its settings; one seed each."""
-    lines = (ROOT / "inexact_osqp_v1" / "studies.txt").read_text().splitlines()
+    lines = (ROOT / campaign / "studies.txt").read_text().splitlines()
     settings, seeds = {}, {}
     for line in lines:
         args = runner.build_parser().parse_args(line.split())
@@ -424,8 +425,17 @@ def test_campaign_v1_task_list():
         seeds.setdefault(args.name, []).append(args.seeds[0])
     assert all(sorted(s) == list(range(10)) for s in seeds.values())
     assert len(lines) == 10 * len(settings)
-    assert json.loads((ROOT / "inexact_osqp_v1" / "random.json").read_text()) == (
+    assert json.loads((ROOT / campaign / "random.json").read_text()) == (
         json.loads((ROOT / "studies_v2" / "random.json").read_text())
+    )
+
+
+def test_campaign_v2_runs_the_studies_of_v1():
+    """v2 changes the code, not the studies: the same lines but the spec path."""
+    v1 = (ROOT / "inexact_osqp_v1" / "studies.txt").read_text()
+    v2 = (ROOT / "inexact_osqp_v2" / "studies.txt").read_text()
+    assert v2 == v1.replace(
+        "inexact_osqp_v1/random.json", "inexact_osqp_v2/random.json"
     )
 
 

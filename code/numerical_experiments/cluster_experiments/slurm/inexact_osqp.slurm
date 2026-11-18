@@ -5,7 +5,9 @@
 #   STUDIES   <campaign>/studies.txt   the arguments of inexact_osqp.run, one per line
 #   RESULTS   results/<campaign>
 # Each seed writes its own <study>/seed<k>/ tables and appends each run as it
-# finishes, so a resubmitted task skips the runs already in its runs.csv.
+# finishes, so a resubmitted task skips the runs already in its runs.csv; it
+# resumes only in the same timing environment (node). Elsewhere, rerun the
+# seed from scratch by also exporting EXTRA=--force (appended to the line).
 #SBATCH --job-name=rnla-iosqp
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -23,4 +25,5 @@ if ! [ -f "$STUDIES" ]; then echo "missing $STUDIES" >&2; exit 2; fi
 line="$(sed -n "$((TASK + 1))p" "$STUDIES")"
 if [ -z "$line" ]; then echo "no task $TASK in $STUDIES" >&2; exit 2; fi
 read -ra arguments <<< "$line"
-"$PY" -m inexact_osqp.run --results-dir "$RESULTS" "${arguments[@]}"
+read -ra extra <<< "${EXTRA:-}"
+"$PY" -m inexact_osqp.run --results-dir "$RESULTS" "${arguments[@]}" "${extra[@]}"

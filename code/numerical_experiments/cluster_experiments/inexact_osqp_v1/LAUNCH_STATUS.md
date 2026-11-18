@@ -97,3 +97,24 @@ instead of the 8 h first planned, as a margin for the KKT study.
 | 17817341 | pilot: seed 0 of each study | `0,10,20,30,40,50%6` | 4 GB, 12:00 | `short` |
 
 The remaining 54 tasks wait for the pilots' `stats` and the user's agreement.
+
+## 2026-11-18: pilot complete; superseded by inexact_osqp_v2
+
+All six tasks completed with exit 0 (22:28 to 01:38). `slurm_agent.py stats`:
+
+| Task | Study | Node | Reported memory | Suggested `--time` |
+| --- | --- | --- | --- | --- |
+| 0 | `full_gmres_schur` | `della-r3c3n6` | 717 MB | 3:40 |
+| 10 | `full_gmres_kkt` | `della-r3c1n7` | 889 MB | 4:40 |
+| 20 | `full_cg_schur` | `della-i13n18` | 171 MB | 3:25 |
+| 30 | `full_nystrom_schur` | `della-i13n4` | 1.3 GB | 0:25 |
+| 40 | `full_gmres_schur_theta1` | `della-h16n1` | 886 MB | 2:15 |
+| 50 | `small_gmres_schur` | `della-h12n15` | 677 MB | 0:50 |
+
+Meanwhile the user asked (2026-11-17) for an adversarial review of the
+measurements by Codex, fixed and repeated until it cleared; it cleared at
+the twentieth round on 2026-11-18 (`../inexact_osqp_v2/LAUNCH_STATUS.md`
+lists what changed). The pilot ran the code before the review, so its
+results (`results/inexact_osqp_v1/` on Della, not synced) serve for sizing
+only, and the campaign continues as `inexact_osqp_v2` with the reviewed
+code. No further task of `v1` is submitted.
