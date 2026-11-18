@@ -911,3 +911,66 @@ def test_the_kkt_gate_holds_where_the_terminal_test_alone_does_not():
     assert gated.converged and gated.tightenings >= 1
     assert held["dual_residual"] <= eps and held["primal_residual"] <= eps
     assert held["lasso_residual"] <= 10 * eps
+
+
+def _with(monkeypatch, *, advance=0.0, pair=0.0, clock=None):
+    """Wrap every inner solver: delays per advance and per pair (real or fake)."""
+    import time as real_time
+
+    make = solvers.make
+
+    def wrapped(*arguments, **options):
+        inner = make(*arguments, **options)
+        original_advance, original_pair = inner.advance, inner.pair
+
+        def slow_advance(stride):
+            if clock is not None:
+                clock[0] += advance
+            elif advance:
+                real_time.sleep(advance)
+            original_advance(stride)
+
+        def slow_pair():
+            if pair:
+                real_time.sleep(pair)
+            return original_pair()
+
+        inner.advance, inner.pair = slow_advance, slow_pair
+        return inner
+
+    monkeypatch.setattr(solvers, "make", wrapped)
+
+
+def test_theory_checks_count_only_the_work_the_timed_run_did(small, monkeypatch):
+    """A final inner solve cut by the deadline is not completed by the replay."""
+    now = [0.0]
+    monkeypatch.setattr(drs.time, "perf_counter", lambda: now[0])
+    _with(monkeypatch, advance=2.0, clock=now)
+    args = runner.build_parser().parse_args(["--time-limit", "1", "--eps", "1e-8"])
+    # tau small: the first check of the first subproblem cannot be accepted.
+    config = dict(
+        label="sigma0.1",
+        group="sigma",
+        rho=1.0,
+        tau=0.001,
+        sigma=0.1,
+        stride=1,
+        heuristic_seconds=0.0,
+    )
+    row, history = runner.run_one(args, _Setup(small), "t", config)
+    assert row["stopped_by"] == "time_limit" and row["inner_steps"] == 1
+    assert row["replay_identical"] is True  # interrupted last iteration allowed
+    assert row["k_delta"] == 0  # the timed run accepted nothing
+    if math.isfinite(row["total_ratio"]):
+        assert math.isclose(row["total_ratio"] * row["total_bound"], 1.0)
+    assert [h["steps"] for h in history] == [1]
+
+
+def test_check_cost_includes_forming_the_iterate(small, monkeypatch):
+    """``c_test`` times ``inner.pair()`` and the check, as the loop runs them."""
+    _with(monkeypatch, pair=0.02)
+    args = runner.build_parser().parse_args(
+        ["--solver", "gmres_schur", "--calibration-repetitions", "3"]
+    )
+    c_in, c_test = runner.calibrate(small["qp"], args, 1.0, 0.5)
+    assert c_test >= 0.02 and c_in < 0.02

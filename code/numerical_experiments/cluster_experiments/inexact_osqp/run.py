@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import hashlib
 import json
 import math
@@ -587,10 +588,14 @@ def calibrate(qp: LassoQP, args, rho: float, tau: float) -> tuple[float, float]:
 
     The inner iterations are timed ``CALIBRATION_DEPTH`` at a time after the
     first step of a solve (which, for the Schur solvers, also forms the start
-    residual), from random pairs at ``W = 0``; the checks on the same pairs.
-    Each cost is sampled ``repetitions + 3`` times and the first three are
-    discarded as warm-up, as in the earlier studies.  Products are not
-    counted.
+    residual), from random pairs at ``W = 0``.  A check is what the loop of
+    ``drs.solve`` does after every stride: the iterate is formed from the
+    inner solver (``inner.pair()``: for GMRES a triangular solve and a product
+    with the Krylov basis, which grows with its dimension) and checked
+    (``drs.check``); it is timed right after the inner iterations, at the same
+    Krylov dimension.  Each cost is sampled ``repetitions + 3`` times and the
+    first three are discarded as warm-up, as in the earlier studies.
+    Products are not counted.
     """
     before = qp.products
     rng = np.random.default_rng(12345)
@@ -602,17 +607,20 @@ def calibrate(qp: LassoQP, args, rho: float, tau: float) -> tuple[float, float]:
             steps, tests = [], []
         x = rng.standard_normal(qp.n)
         nu = rng.standard_normal(qp.mc)
-        began = time.perf_counter()
         c = drs.check(qp, x, nu, w_x, w_z, rho, tau)
-        tests.append(time.perf_counter() - began)
         inner.begin(w_x, w_z, x, nu, c.r_x, c.r_z)
         inner.advance(1)
         count = inner.steps
         began = time.perf_counter()
         inner.advance(CALIBRATION_DEPTH)
         elapsed = time.perf_counter() - began
-        if inner.steps > count:
-            steps.append(elapsed / (inner.steps - count))
+        if inner.steps == count:
+            continue  # the subproblem was solved: nothing to time
+        steps.append(elapsed / (inner.steps - count))
+        began = time.perf_counter()
+        x_k, nu_k = inner.pair()
+        drs.check(qp, x_k, nu_k, w_x, w_z, rho, tau)
+        tests.append(time.perf_counter() - began)
     qp.products = before
     return statistics.median(steps), statistics.median(tests)
 
@@ -935,6 +943,47 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     return row, []
 
 
+INTERRUPTED = ("time_limit", "inner_limit", "inner_per_outer_limit")
+
+
+def retraces(trace: drs.Trace, replay: drs.Trace) -> bool:
+    """Whether the untimed replay followed the timed run.
+
+    Every outer iteration must match in inner iterations and acceptance.  The
+    last one may differ only if a budget interrupted it in the timed run
+    (the replay, without a time limit, completes it); then it must not have
+    done less work in the replay.
+    """
+    last = len(trace.steps) - 1
+    if last < 0 or len(replay.steps) != len(trace.steps):
+        return False
+    if replay.steps[:last] != trace.steps[:last]:
+        return False
+    if replay.accepted_by[:last] != trace.accepted_by[:last]:
+        return False
+    if trace.accepted_by[last] in INTERRUPTED:
+        return replay.steps[last] >= trace.steps[last]
+    return (
+        replay.steps[last] == trace.steps[last]
+        and replay.accepted_by[last] == trace.accepted_by[last]
+    )
+
+
+def attach(trace: drs.Trace, replay: drs.Trace | None) -> drs.Trace:
+    """The timed trace with the replay's distances and ``||R(W_k)||``.
+
+    Only the states the timed run visited, ``W_0`` to ``W_last`` (identical in
+    a replay that retraces it): nothing the replay did beyond the timed run's
+    work (a final inner solve the time limit cut short) enters the checks.
+    """
+    observed = dataclasses.replace(trace, dist=[], residual=[])
+    if replay is not None:
+        count = len(trace.steps)
+        observed.dist = list(replay.dist[:count])
+        observed.residual = list(replay.residual[:count])
+    return observed
+
+
 def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
     qp = setup.qp
     key = dict(
@@ -984,12 +1033,7 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
             diagnostics=diagnostics,
             **common,
         )
-        last = len(trace.steps) - 1
-        identical = (
-            replay.steps[:last] == trace.steps[:last]
-            and replay.accepted_by[:last] == trace.accepted_by[:last]
-            and (not trace.converged or replay.converged)
-        )
+        identical = retraces(trace, replay)
     alpha, c0 = solvers.constants(qp, args.solver, rho, tau)
     contraction = "deterministic" if args.solver in solvers.WITH_CONSTANTS else "none"
     predicted = (
@@ -1042,24 +1086,24 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
     row.update(
         checks.certificate(qp, trace.x, trace.nu, trace.zbar, rho, setup.reference)
     )
-    # Without a replay (the grid by default) there is no distance to the
-    # reference fixed point and no ||R(W_k)||: those checks are nan.
-    # The bounds use the terminal tolerance in force at the end: every earlier
-    # accepted iterate failed the terminal test at it too.
-    observed_delta = (replay if replay is not None else trace).delta_final
+    # The theory checks describe the timed run: its steps, acceptances, and
+    # tolerance in force at the end (every earlier accepted iterate failed the
+    # terminal test at it too).  A replay that retraced it only contributes the
+    # distances and ||R(W_k)|| at the states W_k the timed run visited; without
+    # one (the grid by default, or a replay that diverged) those checks are nan.
+    observed = attach(trace, replay if identical is True else None)
     row.update(
         checks.theory_checks(
-            replay if replay is not None else trace,
+            observed,
             sigma,
             args.theta,
             stride,
-            observed_delta,
+            trace.delta_final,
             alpha,
             c0,
             relative=not exact and contraction != "none",
         )
     )
-    observed = replay if replay is not None else trace
     count = len(trace.steps)
     # Through outer iteration k inclusive, so thinned histories keep the totals.
     inner_total = np.cumsum(trace.steps).tolist()
