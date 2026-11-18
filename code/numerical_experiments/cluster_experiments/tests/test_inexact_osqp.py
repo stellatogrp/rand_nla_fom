@@ -1569,3 +1569,28 @@ def test_non_positive_budgets_are_refused(tmp_path):
     for flag in ("--max-outer", "--max-inner", "--kkt-every"):
         with pytest.raises(SystemExit, match="must be positive"):
             runner.main(_tiny(tmp_path, flag, "0"))
+
+
+@pytest.mark.parametrize("stride", [1, 10_000])
+def test_the_deadline_holds_inside_a_stride(small, monkeypatch, stride):
+    """Each inner step costs 1 ms of a fake clock; the budget is 10 ms."""
+    now = [0.0]
+    monkeypatch.setattr(drs.time, "perf_counter", lambda: now[0])
+    _with(monkeypatch, advance=0.001, clock=now)
+    trace = drs.solve(
+        small["qp"],
+        "gmres_kkt",
+        1.0,
+        0.5,
+        1.6,
+        1e-12,  # sigma: the relative test does not accept early
+        stride,
+        1e-14,
+        time_limit=0.01,
+        restart=2,
+        gate_eps=1e-14,
+    )
+    assert trace.stopped_by == "time_limit" and not trace.converged
+    # About ten steps fit in the budget, whatever the stride.
+    assert trace.inner_steps <= 11
+    assert trace.seconds <= 0.01 + 0.001 + 1e-12

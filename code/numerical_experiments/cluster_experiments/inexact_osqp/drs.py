@@ -364,7 +364,19 @@ def solve(
                 inner.begin(w_x, w_z, x, nu, c.r_x, c.r_z)
                 begun = True
             before = inner.steps
-            inner.advance(min(stride, left_total, left_outer))
+            # One step at a time, the deadline checked before each, so that no
+            # stride runs past the time limit (the steps are those of one
+            # advance of the whole stride; the checks keep their cadence).
+            for _ in range(min(stride, left_total, left_outer)):
+                if now() >= time_limit:
+                    stop = "time_limit"
+                    break
+                progress = inner.steps
+                inner.advance(1)
+                if inner.steps == progress:
+                    break  # the Krylov space holds the solution
+            if stop:
+                break
             if inner.steps == before:
                 accepted_by = "stalled"
                 break
