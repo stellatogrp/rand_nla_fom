@@ -603,3 +603,116 @@ def test_heuristic_seconds_charge_every_heuristic_parameter():
     assert math.isclose(cost["stride_star"], pair + 3.0)
     assert math.isclose(cost["all_oracle"], 1.0 + 0.05 + 3.0)
     assert math.isclose(cost["all_pilot"], 1.0 + 2.0 + 0.06 + 4.0)
+
+
+def test_setup_counts_against_the_same_budget_for_every_method(small, monkeypatch):
+    """A slow setup is censored the same way for OSQP and for an inexact run."""
+    import time as clock
+
+    setup = _Setup(small)
+    sweep = dict(
+        label="sigma0.1",
+        group="sigma",
+        rho=1.0,
+        tau=0.5,
+        sigma=0.1,
+        stride=1,
+        heuristic_seconds=0.0,
+    )
+    osqp_config = dict(osqp="default", rho=1.0, tau=0.5, heuristic_seconds=0.0)
+    generous = runner.build_parser().parse_args(["--time-limit", "60"])
+    assert runner.run_one(generous, setup, "t", sweep)[0]["converged"]
+    assert runner.run_osqp(generous, setup, osqp_config, dict(label="osqp"))[0][
+        "converged"
+    ]
+    # A setup of 0.3 s against a budget of 0.2 s: both censored.
+    tight = runner.build_parser().parse_args(["--time-limit", "0.2"])
+    make = solvers.make
+
+    def slow_make(*arguments, **options):
+        clock.sleep(0.3)
+        return make(*arguments, **options)
+
+    monkeypatch.setattr(solvers, "make", slow_make)
+    row, _ = runner.run_one(tight, setup, "t", dict(sweep, label="slow"))
+    assert row["stopped_by"] == "time_limit" and not row["converged"]
+    assert row["setup_seconds"] >= 0.3
+    import osqp
+
+    original = osqp.OSQP.setup
+
+    def slow_setup(self, *arguments, **options):
+        clock.sleep(0.3)
+        return original(self, *arguments, **options)
+
+    monkeypatch.setattr(osqp.OSQP, "setup", slow_setup)
+    row, _ = runner.run_osqp(tight, setup, osqp_config, dict(label="osqp"))
+    assert row["stopped_by"] == "time_limit" and not row["converged"]
+    assert row["setup_seconds"] >= 0.3 and row["osqp_rounds"] == 0
+
+
+def test_reporting_columns_are_off_the_clock(small, monkeypatch):
+    """The LASSO columns of the certificate never enter any method's seconds."""
+    import time as clock
+
+    original = checks.certificate
+
+    def slow_certificate(*arguments, **options):
+        clock.sleep(0.5)
+        return original(*arguments, **options)
+
+    monkeypatch.setattr(checks, "certificate", slow_certificate)
+    setup = _Setup(small)
+    args = runner.build_parser().parse_args(["--time-limit", "60"])
+    config = dict(osqp="fixed", rho=1.0, tau=0.5, heuristic_seconds=0.0)
+    row, _ = runner.run_osqp(args, setup, config, dict(label="osqp_fixed"))
+    assert row["converged"] and row["seconds"] < 0.5
+    sweep = dict(
+        label="sigma0.1",
+        group="sigma",
+        rho=1.0,
+        tau=0.5,
+        sigma=0.1,
+        stride=1,
+        heuristic_seconds=0.0,
+    )
+    row, _ = runner.run_one(args, setup, "t", sweep)
+    assert row["converged"] and row["seconds"] < 0.5
+
+
+def test_failed_baselines_stay_visible_in_the_figures():
+    from plots import inexact_osqp as figures
+
+    def run(seed, label, group, converged, total):
+        return dict(
+            seed=str(seed),
+            label=label,
+            group=group,
+            converged=str(converged),
+            total_seconds=str(total),
+            seconds=str(total),
+        )
+
+    runs = [
+        run(0, "exact", "exact", True, 10.0),
+        run(0, "all_oracle", "all", True, 2.0),
+        run(0, "grid_rho1_tau1", "grid", True, 3.0),
+        # Instance 1: the near-exact run fails, the heuristic converges.
+        run(1, "exact", "exact", False, 600.0),
+        run(1, "all_oracle", "all", True, 4.0),
+        run(1, "grid_rho1_tau1", "grid", False, 600.0),
+    ]
+    result = figures.outcomes(runs)
+    assert result.instances == 2 and result.baseline == 1
+    assert result.ran["all_oracle"] == 2 and result.converged["all_oracle"] == 2
+    assert result.ratios["all_oracle"] == [0.2]  # paired instances only
+    assert result.ran["best_grid"] == 2 and result.converged["best_grid"] == 1
+    # A study whose baseline never converges still gets its panel.
+    never = [r for r in runs if r["seed"] == "1"]
+    figures.style.apply()
+    fig, ax = figures.style.plt.subplots()
+    figures._ratio_panel(ax, never, "t")
+    texts = [t.get_text() for t in ax.texts]
+    assert any("No instance" in t for t in texts)
+    assert any("1 of 1 converged" in t for t in texts)
+    figures.style.plt.close(fig)

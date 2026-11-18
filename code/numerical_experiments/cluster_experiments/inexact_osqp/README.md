@@ -105,8 +105,11 @@ proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
 - **Same clock for everyone.** `seconds` is setup-inclusive algorithm time
   (the inner solver's setup, OSQP's factorization); `total_seconds` adds the
   parameter selection. Every ratio divides like by like, against the best
-  run in that quantity. The budget is 600 s of algorithm time and 50,000
-  outer (OSQP) iterations; OSQP's factorization gets up to 600 s more.
+  run in that quantity. Every method has the same budget, 600 s of
+  setup-inclusive algorithm time (OSQP's factorization counts) and 50,000
+  outer (OSQP) iterations; OSQP's timed stopping check is the two Euclidean
+  residuals, and every reporting column is computed after the clock stops,
+  as for the inexact runs. A run over budget is censored, never dropped.
 - **What a heuristic costs.** A run carries the time of every parameter a
   heuristic computed for it: `||D||` by Lanczos, the `(rho, tau)` search,
   `sigma*`, the calibration behind `s*`, and the pilot run (rows labeled

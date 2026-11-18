@@ -16,11 +16,14 @@ Per study, from its ``seed*/runs.csv``, ``histories.csv``, and
 ``<study>/sweeps.{png,pdf}``
     ``||zeta_k||_H`` against inner iterations for the near-exact baseline,
     the ``sigma`` sweep, and ``sigma*`` (one instance); inner iterations
-    against ``sigma`` and seconds against the stride ``s`` (medians, with the
-    range over the instances), with ``sigma*`` and ``s*`` marked; and the
-    median wall-clock of each method relative to the near-exact run of the
-    same instance (``total_seconds``, so the heuristics carry their search,
-    pilot, and calibration time and OSQP its factorization).
+    against ``sigma`` and seconds against the stride ``s`` (medians and range
+    over the converged instances, with a count where some did not converge),
+    with ``sigma*`` and ``s*`` marked; and the wall-clock of each method over
+    the near-exact run of the same instance (``total_seconds``, so the
+    heuristics carry their parameter selection and OSQP its factorization):
+    median and range over the instances where both converged, next to how
+    many instances each method converged on out of all it ran on, and how
+    many near-exact runs converged (``outcomes``).
 
 ``overview.{png,pdf}`` in ``--results-dir``: the last panel for every study.
 
@@ -35,6 +38,7 @@ import argparse
 import math
 import statistics
 from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -211,61 +215,97 @@ def rho_tau_figure(directory: Path, seed: int | None) -> list[Path]:
     return style.save(fig, directory / "rho_tau")
 
 
-def _ratios(runs: list[dict]) -> dict[str, list[float]]:
-    """``total_seconds`` of each compared method over that instance's exact run."""
-    out = defaultdict(list)
+@dataclass
+class Outcomes:
+    """Every instance's outcome of each compared method, and the paired ratios.
+
+    ``ran`` and ``converged`` count over every instance on which the method
+    ran, whatever the near-exact run did; ``ratios`` holds ``total_seconds``
+    over that instance's near-exact ``total_seconds`` only where both
+    converged (paired), and ``baseline`` counts the instances where the
+    near-exact run converged.  Nothing is dropped silently: a failed baseline
+    shows as fewer pairs, a failed method as fewer converged.
+    """
+
+    instances: int = 0
+    baseline: int = 0
+    ran: dict = field(default_factory=lambda: defaultdict(int))
+    converged: dict = field(default_factory=lambda: defaultdict(int))
+    ratios: dict = field(default_factory=lambda: defaultdict(list))
+
+
+def outcomes(runs: list[dict]) -> Outcomes:
+    out = Outcomes()
     for labels in _by_seed(runs).values():
+        out.instances += 1
         exact = labels.get("exact")
-        if not exact or not _ok(exact):
-            continue
-        base = _f(exact, "total_seconds")
-        grid = [r for r in labels.values() if r["group"] == "grid" and _ok(r)]
+        base = _f(exact, "total_seconds") if exact and _ok(exact) else nan
+        out.baseline += int(not math.isnan(base))
+        grid = [r for r in labels.values() if r["group"] == "grid"]
         for key, _ in COMPARED:
             if key == "best_grid":
-                row = min(grid, key=lambda r: _f(r, "seconds")) if grid else None
+                if not grid:
+                    continue
+                done = [r for r in grid if _ok(r)]
+                # The best grid pair of the instance, or a failed one.
+                row = (
+                    min(done, key=lambda r: _f(r, "total_seconds")) if done else grid[0]
+                )
             else:
                 row = labels.get(key)
             if row is None:
                 continue
+            out.ran[key] += 1
             if _ok(row):
-                out[key].append(_f(row, "total_seconds") / base)
-            else:
-                out[key].append(math.inf)
+                out.converged[key] += 1
+                if not math.isnan(base):
+                    out.ratios[key].append(_f(row, "total_seconds") / base)
     return out
 
 
 def _ratio_panel(ax, runs: list[dict], title: str) -> None:
-    ratios = _ratios(runs)
-    shown = [(k, name) for k, name in COMPARED if k in ratios]
+    result = outcomes(runs)
+    shown = [(k, name) for k, name in COMPARED if result.ran.get(k)]
     for i, (key, _) in enumerate(shown):
-        values = ratios[key]
-        finite = [v for v in values if math.isfinite(v)]
+        values = result.ratios.get(key, [])
         y = len(shown) - 1 - i
         color = (
             style.ACCENT
             if key.startswith(("all", "rho", "sigma", "stride"))
             else (style.REFERENCE if key.startswith("osqp") else style.MEASURED)
         )
-        if finite:
-            ax.plot([min(finite), max(finite)], [y, y], color=color, linewidth=1.0)
-            ax.plot(statistics.median(finite), y, "o", color=color, markersize=5)
-        failed = len(values) - len(finite)
-        if failed:
-            ax.annotate(
-                f"{failed} of {len(values)} not converged",
-                xy=(0.99, y),
-                xycoords=("axes fraction", "data"),
-                ha="right",
-                va="center",
-                fontsize=6,
-                color=style.INK,
-            )
+        if values:
+            ax.plot([min(values), max(values)], [y, y], color=color, linewidth=1.0)
+            ax.plot(statistics.median(values), y, "o", color=color, markersize=5)
+        ax.annotate(
+            f"{result.converged.get(key, 0)} of {result.ran[key]} converged",
+            xy=(1.01, y),
+            xycoords=("axes fraction", "data"),
+            ha="left",
+            va="center",
+            fontsize=6,
+            color=style.INK,
+        )
+    if not any(result.ratios.values()):
+        ax.set_xlim(0.1, 10.0)
+        ax.text(
+            0.5,
+            0.5,
+            "No instance where the near-exact solve converged",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            fontsize=7,
+            color=style.INK,
+        )
     ax.axvline(1.0, color=style.MUTED, linewidth=0.8, linestyle="--")
     ax.set_xscale("log")
     ax.set_yticks(range(len(shown)))
     ax.set_yticklabels([name for _, name in reversed(shown)], fontsize=6.5)
     ax.set_xlabel(
-        "Wall-clock with parameter selection, relative to the near-exact solve"
+        "Wall-clock with parameter selection over the near-exact solve\n"
+        f"(paired instances; near-exact converged on {result.baseline} "
+        f"of {result.instances})"
     )
     ax.set_title(title)
 
@@ -287,6 +327,29 @@ def study_title(runs: list[dict]) -> str:
         f"{int(first['rows']):,} by {int(first['cols']):,} LASSO, {solver}, "
         rf"$\theta = {float(first['theta']):g}$"
     )
+
+
+def _mark_unconverged(ax, runs: list[dict], key: str) -> None:
+    """Write ``k of n converged`` under every swept value some instance missed.
+
+    The medians and ranges of the sweep panels are over converged runs; this
+    keeps the others visible instead of dropping them silently.
+    """
+    total, done = defaultdict(int), defaultdict(int)
+    for r in runs:
+        total[_f(r, key)] += 1
+        done[_f(r, key)] += int(_ok(r))
+    for x, n in total.items():
+        if done[x] < n:
+            ax.annotate(
+                f"{done[x]} of {n}\nconverged",
+                xy=(x, 0.03),
+                xycoords=("data", "axes fraction"),
+                ha="center",
+                va="bottom",
+                fontsize=5.5,
+                color=style.INK,
+            )
 
 
 def sweeps_figure(directory: Path, seed: int | None) -> list[Path]:
@@ -394,6 +457,7 @@ def sweeps_figure(directory: Path, seed: int | None) -> list[Path]:
     ax.set_xlabel(r"Inexactness $\sigma$")
     ax.set_ylabel("Inner iterations")
     ax.set_title(r"Inner work against $\sigma$ ($s = 1$)")
+    _mark_unconverged(ax, sigma_runs, "sigma")
     ax.legend(fontsize=6)
 
     ax = axes[1, 0]
@@ -433,6 +497,7 @@ def sweeps_figure(directory: Path, seed: int | None) -> list[Path]:
     ax.set_ylabel("Seconds")
     sigma_g = _median([_f(r, "sigma") for r in stride_runs])
     ax.set_title(rf"Wall-clock against the stride ($\sigma = {sigma_g:g}$)")
+    _mark_unconverged(ax, stride_runs, "stride")
     ax.legend(fontsize=6)
 
     _ratio_panel(axes[1, 1], runs, "Methods against the near-exact solve")
@@ -442,7 +507,8 @@ def sweeps_figure(directory: Path, seed: int | None) -> list[Path]:
 
 def overview(results: Path, directories: list[Path]) -> list[Path]:
     studies = [(d.name, read_tables(d, "runs")) for d in directories]
-    studies = [(name, runs) for name, runs in studies if _ratios(runs)]
+    # Every study with runs, also one whose baseline never converged.
+    studies = [(name, runs) for name, runs in studies if runs]
     if not studies:
         return []
     height = 1.0 + 1.6 * len(studies)

@@ -143,6 +143,17 @@ def theory_checks(
     return row
 
 
+def residuals(qp: LassoQP, x, y) -> tuple[float, float]:
+    """``(||Px + q + A'y||, ||Ax - Pi(Ax)||)``: the common certificate alone.
+
+    Two products, counted (it is the stopping check of the OSQP rows, timed
+    and counted as an inexact run's checks are).
+    """
+    Ax = qp.A(x)
+    h = qp.P(x) + qp.q + qp.At(y)
+    return float(np.linalg.norm(h)), float(np.linalg.norm(Ax - qp.project(Ax)))
+
+
 def certificate(
     qp: LassoQP, x, y, zbar=None, rho: float | None = None, reference=None
 ) -> dict:

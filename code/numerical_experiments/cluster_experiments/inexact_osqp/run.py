@@ -52,10 +52,11 @@ row (``osqp_options``).
 Timing.  ``seconds`` is setup-inclusive algorithm time for every method (the
 inner solver's setup, such as the Nystrom sketch; OSQP's factorization),
 ``solve_seconds`` without the setup, and ``total_seconds`` adds the
-parameter selection, ``heuristic_seconds`` (see ``configurations``).  The
-budget is ``--time-limit`` seconds of algorithm time (OSQP's factorization
-gets up to ``OSQP_SETUP_ALLOWANCE`` more) and ``--max-outer`` outer
-iterations (OSQP iterations).  The timed run computes no diagnostics; the
+parameter selection, ``heuristic_seconds`` (see ``configurations``).  Every
+method has the same budget: ``--time-limit`` seconds of setup-inclusive
+algorithm time and ``--max-outer`` outer iterations (OSQP iterations); a
+run that exhausts it is censored (``converged`` false), never dropped.  The
+timed run computes no diagnostics and no reporting columns; the
 theory checks come from an untimed replay of the same deterministic run with
 the distance to the reference fixed point and ``||R(W_k)||_H`` by exact
 solves (``--diagnostics``; by default every run but the grid), and
@@ -97,7 +98,6 @@ ROOT = Path(__file__).resolve().parent.parent
 GROUPS = ("exact", "osqp", "grid", "rho_tau", "sigma", "stride", "all")
 CALIBRATION_DEPTH = 10
 CALIBRATION_WARMUP = 3
-OSQP_SETUP_ALLOWANCE = 600.0
 nan = float("nan")
 
 KEY_FIELDS = ["study", "dataset", "rows", "cols", "seed", "label"]
@@ -782,7 +782,9 @@ def osqp_options(args, config: dict) -> dict:
         eps_abs=args.eps,
         eps_rel=0.0,
         max_iter=args.max_outer,
-        time_limit=args.time_limit + OSQP_SETUP_ALLOWANCE,
+        # Setup-inclusive, like every run (OSQP counts its setup against the
+        # first solve's limit); run_osqp also enforces it itself.
+        time_limit=args.time_limit,
         polishing=False,
         verbose=False,
     )
@@ -806,11 +808,15 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     ``eps_abs = eps`` and, while its solution misses the certificate, it
     continues from its own iterate (warm start) with ``eps_abs`` divided by
     ``max(10, 2 * miss)`` (``miss``: the factor by which the certificate was
-    missed), until it passes or the budget (``--time-limit`` of solve time,
-    ``--max-outer`` iterations in all) is spent.  Every round is charged.
-    ``seconds`` is setup (the factorization, at most ``OSQP_SETUP_ALLOWANCE``
-    beyond the budget) plus solve time, as an inexact run's ``seconds``
-    includes its inner solver's setup.
+    missed), until it passes or the budget is spent.  Every round is
+    charged, with the two Euclidean residuals that decide whether to go on
+    (``checks.residuals``, as an inexact run's checks are charged); the
+    reporting columns are computed after the clock stops.
+
+    The budget is the one of every run: ``--time-limit`` seconds from the
+    start, setup included (an inexact run charges its inner solver's setup
+    against the same limit), and ``--max-outer`` iterations.  A setup that
+    alone exhausts it is censored like an inexact run that times out.
     """
     import osqp
     import scipy.sparse as sp
@@ -854,12 +860,12 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         )
         return row, []
     setup_seconds = time.perf_counter() - started
-    # OSQP 1.1.3 counts the setup against the first solve's time limit.
-    model.update_settings(time_limit=setup_seconds + args.time_limit)
+    deadline = started + args.time_limit
     solve_started = time.perf_counter()
     eps_abs, iterations, rounds = options["eps_abs"], 0, 0
-    status, stopped_by, certificate = "", "", {}
-    while True:
+    status, stopped_by, result = "", "", None
+    x = y = None
+    while setup_seconds < args.time_limit:
         result = model.solve(raise_error=False)
         rounds += 1
         iterations += int(result.info.iter)
@@ -868,9 +874,9 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         if x is None or not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
             stopped_by = "solver_failed"
             break
-        certificate = checks.certificate(qp, x, y, reference=setup.reference)
-        miss = max(certificate["h_residual"], certificate["primal_residual"]) / args.eps
-        remaining = args.time_limit - (time.perf_counter() - solve_started)
+        h_norm, primal_norm = checks.residuals(qp, x, y)
+        miss = max(h_norm, primal_norm) / args.eps
+        remaining = deadline - time.perf_counter()
         if remaining < 0.0 or "time limit" in status:
             # Censored like an inexact run that reaches its time limit.
             stopped_by = "time_limit"
@@ -893,9 +899,13 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
             time_limit=remaining,
             max_iter=args.max_outer - iterations,
         )
+    else:
+        stopped_by = "time_limit"  # the setup alone spent the budget
     solve_seconds = time.perf_counter() - solve_started
+    # Off the clock: the reporting columns, as for an inexact run.
+    if x is not None and stopped_by != "solver_failed":
+        row.update(checks.certificate(qp, x, y, reference=setup.reference))
     row.update(
-        certificate,
         converged=stopped_by == "converged",
         stopped_by=stopped_by,
         outer_iterations=iterations,
@@ -903,7 +913,13 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         solve_seconds=solve_seconds,
         seconds=setup_seconds + solve_seconds,
         total_seconds=setup_seconds + solve_seconds + config["heuristic_seconds"],
-        rho=result.info.rho_estimate if config["osqp"] == "default" else config["rho"],
+        rho=(
+            result.info.rho_estimate
+            if config["osqp"] == "default" and result is not None
+            else config["rho"]
+            if config["osqp"] == "fixed"
+            else options.get("rho", 0.1)
+        ),
         osqp_status=status,
         osqp_rounds=rounds,
         osqp_eps_abs=eps_abs,

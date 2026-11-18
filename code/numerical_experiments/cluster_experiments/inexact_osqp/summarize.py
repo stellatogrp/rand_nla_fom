@@ -258,7 +258,8 @@ def _compare(study, seed, name, against, row, pool, spearman=math.nan) -> dict:
     ``seconds_ratio``), and ``total_seconds`` (also the parameter selection,
     ``total_ratio``).  A heuristic run that did not converge gets no ratios
     and no rank (``outcome = not_converged``); the work it consumed stays in
-    ``value``.
+    ``value``.  A pool without a converged run gives
+    ``outcome = no_converged_baseline``, kept in the table.
     """
     pool = [r for r in pool if _true(r, "converged")]
     converged = bool(row) and _true(row, "converged")
@@ -278,6 +279,9 @@ def _compare(study, seed, name, against, row, pool, spearman=math.nan) -> dict:
         return entry
     value = _float(row, "inner_steps")
     entry["value"] = value
+    if converged and not pool:
+        # Kept, not dropped: the baseline did not converge on this instance.
+        entry["outcome"] = "no_converged_baseline"
     if not converged or not pool:
         return entry
     best = _best(pool, "inner_steps")
