@@ -1,0 +1,1079 @@
+"""Inexact OSQP on the LASSO instances of the earlier studies.
+
+One invocation is one study: a LASSO design (default: the ``random_normal``
+design of ``studies_v1`` and ``studies_v2``, 100,000 by 50,000), an inner
+solver, the relaxation ``theta``, the tolerance ``eps``, and a list of seeds
+(instances).  On every instance the configurations below run:
+
+| Label (group) | ``(rho, tau)`` | ``sigma`` | ``s`` |
+| --- | --- | --- | --- |
+| ``exact`` (``exact``) | oracle | near-exact solve | 1 |
+| ``osqp`` (``osqp``) | OSQP's own, adaptive and scaled | direct | |
+| ``osqp_fixed`` (``osqp``) | oracle, fixed, unscaled | direct | |
+| ``grid_rho<r>_tau<t>`` (``grid``) | the grid | grid sigma | 1 |
+| ``rho_tau_oracle`` (``rho_tau``) | oracle | grid sigma | 1 |
+| ``rho_tau_pilot`` (``rho_tau``) | pilot | grid sigma | 1 |
+| ``sigma<v>`` (``sigma``) | oracle | ``--sigmas`` | 1 |
+| ``sigma_star`` (``sigma``) | oracle | ``sigma*`` | 1 |
+| ``stride<v>`` (``stride``) | oracle | grid sigma | ``--strides`` |
+| ``stride_star`` (``stride``) | oracle | grid sigma | ``s*`` |
+| ``all_oracle`` (``all``) | joint, reference distance | joint | joint |
+| ``all_pilot`` (``all``) | joint, pilot distance | joint | joint |
+
+*Grid sigma* is ``--grid-sigma``.  The heuristics are those of ``heuristics`` (``W`` of
+``eq:osqp-parameter-work-objective``; ``sigma*`` and ``s*`` with the relaxed
+constants).  The *oracle choice* minimizes ``W`` at ``--grid-sigma`` and
+``s = 1`` with the initial distance from the reference solution; the *pilot*
+version takes the distance from a low-accuracy run of the same method at
+``rho = tau = 1`` (``--pilot-eps``), charged to that row's
+``heuristic_seconds``.  ``all_*`` alternates the ``(rho, tau)`` search at the
+current ``(sigma, s)`` with ``sigma*`` and ``s*`` at the current
+``(rho, tau)`` until nothing changes.  ``s*`` needs the costs ``c_in`` of an
+inner iteration and ``c_test`` of a check, timed on the instance at the oracle
+choice (``--calibration-repetitions``), as in the earlier studies.  A solver
+without verified constants (``nystrom_schur``) uses the choice made for
+``cg_schur`` and runs no ``sigma_star``, ``stride_star``, ``rho_tau_*``, or
+``all_*`` rows.  Every ``sigma`` must satisfy
+``sigma < min(1, (2-theta)/theta)``; grid values beyond it are dropped (and
+recorded in ``settings.json``).
+
+Every run starts from ``W_0 = 0`` and stops when ``||zeta||_H <= delta`` with
+``delta = min(eps/sqrt(tau), sqrt(rho) eps)``, which certifies
+``||h|| <= eps`` and ``||A x - zbar|| <= eps`` for every pair, or at a budget.
+The OSQP package rows use its direct (QDLDL) solve with ``eps_abs =
+eps/10``; they count as converged when the same two residuals (``h`` with
+OSQP's ``y``, and ``A x - Pi(A x)``) are at most ``eps``.
+
+Outputs: ``<results-dir>/<name>/settings.json`` and, per instance, in
+``<results-dir>/<name>/seed<k>/``: ``parameters.csv`` (the reference, the
+heuristic choices, constants, calibration), ``landscape.csv`` (the predicted
+``log10 W`` on the search grid at the oracle distance), ``runs.csv`` (one row
+per run), and ``histories.csv`` (one row per outer iteration, thinned).  One
+directory per instance lets one Slurm task run each seed of a study.  Runs
+are appended as they finish and an interrupted study resumes; ``--force``
+recomputes the given seeds.
+
+    uv run python -m inexact_osqp.run --allow-local --rows 6000 --cols 3000 \\
+        --solver gmres_schur --seeds 0 --name small_gmres_schur
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import platform
+import statistics
+import time
+from pathlib import Path
+
+import numpy as np
+import scipy
+
+from . import checks, drs, heuristics, solvers
+from .qp import LassoQP
+
+ROOT = Path(__file__).resolve().parent.parent
+GROUPS = ("exact", "osqp", "grid", "rho_tau", "sigma", "stride", "all")
+CALIBRATION_DEPTH = 10
+OSQP_SETUP_ALLOWANCE = 600.0
+nan = float("nan")
+
+KEY_FIELDS = ["study", "dataset", "rows", "cols", "seed", "label"]
+RUN_FIELDS = KEY_FIELDS + [
+    "group",
+    "solver",
+    "contraction",
+    "theta",
+    "sigma",
+    "stride",
+    "rho",
+    "tau",
+    "eps",
+    "delta",
+    "exact_tolerance",
+    "converged",
+    "stopped_by",
+    "outer_iterations",
+    "inner_steps",
+    "checks",
+    "products",
+    "restarts",
+    "seconds",
+    "setup_seconds",
+    "setup_products",
+    "heuristic_seconds",
+    "total_seconds",
+    "alpha",
+    "c0",
+    "kappa",
+    "predicted_work",
+    "final_zeta",
+    "final_e",
+    "final_p",
+    # The returned point (checks.certificate).
+    "h_residual",
+    "primal_residual",
+    "dual_residual",
+    "bound_violation",
+    "lasso_residual",
+    "lasso_objective",
+    "objective_error",
+    "solution_error",
+    "support",
+    # The theory (checks.theory_checks).
+    "initial_distance",
+    "decrease_violation",
+    "ratio_violation",
+    "k_delta",
+    "outer_bound",
+    "outer_ratio",
+    "per_step_violations",
+    "per_step_max_ratio",
+    "beta0",
+    "total_bound",
+    "total_ratio",
+    "osqp_status",
+    "error",
+    "hostname",
+    "cpu_model",
+    "slurm_job_id",
+    "python",
+    "numpy",
+    "scipy",
+]
+HISTORY_FIELDS = KEY_FIELDS + [
+    "k",
+    "zeta",
+    "e",
+    "p",
+    "e0",
+    "steps",
+    "checks",
+    "inner_total",
+    "checks_total",
+    "accepted_by",
+    "elapsed",
+    "dist",
+    "residual",
+    "h_norm",
+    "primal_norm",
+]
+PARAMETER_FIELDS = [
+    "study",
+    "dataset",
+    "rows",
+    "cols",
+    "seed",
+    "m",
+    "d",
+    "n",
+    "constraints",
+    "nnz",
+    "lam",
+    "norm_D",
+    "norm_A",
+    "generation_seconds",
+    "smoothness_seconds",
+    "truth_seconds",
+    "truth_status",
+    "truth_stationarity",
+    "truth_value",
+    "truth_support",
+    "heuristic_solver",
+    "distance_a",
+    "distance_b",
+    "distance_c",
+    "distance_e",
+    "oracle_rho",
+    "oracle_tau",
+    "oracle_work",
+    "oracle_alpha",
+    "oracle_c0",
+    "oracle_kappa",
+    "search_seconds",
+    "pilot_seconds",
+    "pilot_status",
+    "pilot_outer",
+    "pilot_inner",
+    "pilot_a",
+    "pilot_b",
+    "pilot_c",
+    "pilot_e",
+    "pilot_rho",
+    "pilot_tau",
+    "pilot_work",
+    "pilot_search_seconds",
+    "c_in",
+    "c_test",
+    "calibration_seconds",
+    "sigma_star",
+    "sigma_star_seconds",
+    "stride_star",
+    "stride_best",
+    "stride_exact",
+    "all_oracle_rho",
+    "all_oracle_tau",
+    "all_oracle_sigma",
+    "all_oracle_stride",
+    "all_oracle_rounds",
+    "all_oracle_seconds",
+    "all_pilot_rho",
+    "all_pilot_tau",
+    "all_pilot_sigma",
+    "all_pilot_stride",
+    "all_pilot_rounds",
+    "all_pilot_seconds",
+]
+
+
+# -- provenance ---------------------------------------------------------------
+
+
+def source_hash() -> str:
+    """SHA-256 of this package and of ``studies/problems.py``, which builds the LASSO.
+
+    ``studies/problems.py`` imports the sealed engine ``releases/regression_v9``
+    (checksummed in its own release), which draws the design and response.
+    """
+    digest = hashlib.sha256()
+    paths = sorted(Path(__file__).parent.glob("*.py"))
+    paths += [ROOT / "studies" / "problems.py"]
+    for path in paths:
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def cpu_model() -> str:
+    path = Path("/proc/cpuinfo")
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    return platform.processor()
+
+
+# -- arguments ----------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Inexact OSQP on the LASSO instances of the earlier studies.",
+        fromfile_prefix_chars="@",
+    )
+    parser.add_argument(
+        "--dataset-spec", type=Path, default=ROOT / "datasets" / "random.json"
+    )
+    parser.add_argument("--dataset", default="random_normal")
+    parser.add_argument(
+        "--orientation", choices=("native", "transpose"), default="native"
+    )
+    parser.add_argument("--rows", type=int, help="override a random_sparse source")
+    parser.add_argument("--cols", type=int, help="override a random_sparse source")
+    parser.add_argument("--lambda-ratio", type=float, default=0.01)
+    parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0])
+    parser.add_argument("--solver", choices=solvers.SOLVERS, default="gmres_schur")
+    parser.add_argument("--rank", type=int, default=128, help="Nystrom sketch rank")
+    parser.add_argument("--theta", type=float, default=1.6, help="relaxation")
+    parser.add_argument(
+        "--eps", type=float, default=1e-8, help="eps_h = eps_p of the stopping rule"
+    )
+    parser.add_argument(
+        "--grid-rhos", type=float, nargs="+", default=[0.01, 0.1, 1.0, 10.0, 100.0]
+    )
+    parser.add_argument(
+        "--grid-taus", type=float, nargs="+", default=[0.01, 0.1, 1.0, 10.0, 100.0]
+    )
+    parser.add_argument(
+        "--grid-sigma",
+        type=float,
+        default=0.1,
+        help="sigma of the grid, of the (rho, tau) choice, and of the stride sweep",
+    )
+    parser.add_argument(
+        "--sigmas",
+        type=float,
+        nargs="+",
+        default=[0.01, 0.03, 0.1, 0.2, 0.5, 0.9],
+    )
+    parser.add_argument("--strides", type=int, nargs="+", default=[1, 2, 5, 10, 20])
+    parser.add_argument("--near-exact-tolerance", type=float, default=1e-12)
+    parser.add_argument("--pilot-eps", type=float, default=1e-2)
+    parser.add_argument("--pilot-rho", type=float, default=1.0)
+    parser.add_argument("--pilot-tau", type=float, default=1.0)
+    parser.add_argument("--calibration-repetitions", type=int, default=30)
+    parser.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS))
+    parser.add_argument(
+        "--exact-residuals",
+        choices=("none", "sweeps", "all"),
+        default="sweeps",
+        help="off-the-clock ||R(W_k)||_H by exact solves: for no run, for every "
+        "run but the grid, or for all",
+    )
+    parser.add_argument("--max-outer", type=int, default=50_000)
+    parser.add_argument("--max-inner", type=int, default=1_000_000)
+    parser.add_argument("--max-inner-per-outer", type=int, default=100_000)
+    parser.add_argument(
+        "--time-limit", type=float, default=600.0, help="seconds per run"
+    )
+    parser.add_argument("--history-rows", type=int, default=400)
+    parser.add_argument(
+        "--results-dir", type=Path, default=Path("results/inexact_osqp")
+    )
+    parser.add_argument("--name", default=None, help="study name (default: derived)")
+    parser.add_argument("--force", action="store_true", help="recompute the study")
+    parser.add_argument(
+        "--allow-local",
+        action="store_true",
+        help="compute outside a Slurm allocation (workstations, never login nodes)",
+    )
+    return parser
+
+
+def matrix_source(args) -> dict:
+    catalog = json.loads(Path(args.dataset_spec).read_text())
+    if args.dataset not in catalog:
+        raise SystemExit(f"{args.dataset!r} is not in {args.dataset_spec}")
+    spec = dict(catalog[args.dataset])
+    for key in ("rows", "cols"):
+        if getattr(args, key) is not None:
+            if spec.get("kind") != "random_sparse":
+                raise SystemExit(f"--{key} applies to random_sparse sources only")
+            spec[key] = int(getattr(args, key))
+    return spec
+
+
+def study_name(args, spec: dict) -> str:
+    if args.name:
+        return args.name
+    size = f"{spec.get('rows', 'native')}x{spec.get('cols', 'native')}"
+    return f"lasso_{args.dataset}_{size}_{args.solver}_theta{args.theta:g}"
+
+
+def admissible_sigmas(args) -> list[float]:
+    limit = heuristics.sigma_limit(args.theta)
+    return [s for s in args.sigmas if 0.0 < s < limit]
+
+
+# -- one instance ----------------------------------------------------------------
+
+
+class Setup:
+    """The instance, its QP, the reference, and the heuristic choices."""
+
+    def __init__(self, args, seed: int, spec: dict, stored: dict | None):
+        from studies.problems import Instance
+
+        self.args, self.seed = args, seed
+        started = time.perf_counter()
+        instance = Instance(
+            "lasso",
+            seed,
+            dict(
+                dataset=args.dataset,
+                orientation=args.orientation,
+                matrix_source=spec,
+                lambda_ratio=args.lambda_ratio,
+                data_dir=str(args.data_dir),
+            ),
+        )
+        problem = instance.problem
+        generation = time.perf_counter() - started
+        started = time.perf_counter()
+        smoothness = instance.smoothness()  # 2 ||D||^2, by Lanczos
+        smoothness_seconds = time.perf_counter() - started
+        truth = instance.ground_truth({}, smoothness)
+        d = problem.A.shape[1]
+        self.beta_star = truth.x[:d] - truth.x[d:]
+        self.qp = LassoQP(
+            problem.A,
+            problem.target,
+            problem.regularization,
+            norm_D=math.sqrt(smoothness / 2.0),
+        )
+        self.x_star, self.y_star = self.qp.solution(self.beta_star)
+        self.reference = dict(value=truth.value, beta=self.beta_star)
+        self.oracle = heuristics.Distance.from_pair(
+            self.qp, self.x_star, self.y_star, "oracle"
+        )
+        self.heuristic_solver = (
+            args.solver if args.solver in solvers.WITH_CONSTANTS else "cg_schur"
+        )
+        self.landscape = None
+        if stored is not None:
+            self.parameters = stored
+            return
+        qp = self.qp
+        self.parameters = dict(
+            m=qp.m,
+            d=qp.d,
+            n=qp.n,
+            constraints=qp.mc,
+            nnz=int(qp.D.nnz),
+            lam=qp.lam,
+            norm_D=qp.norm_D,
+            norm_A=qp.norm_A,
+            generation_seconds=generation,
+            smoothness_seconds=smoothness_seconds,
+            truth_seconds=truth.seconds,
+            truth_status=truth.status,
+            truth_stationarity=truth.stationarity,
+            truth_value=truth.value,
+            truth_support=int(np.count_nonzero(self.beta_star)),
+            heuristic_solver=self.heuristic_solver,
+            distance_a=self.oracle.a,
+            distance_b=self.oracle.b,
+            distance_c=self.oracle.c,
+            distance_e=self.oracle.e,
+        )
+        self._choose()
+
+    # The heuristic choices, stored so that a resumed study reuses them.
+    def _choose(self) -> None:
+        args, qp, p = self.args, self.qp, self.parameters
+        solver = self.heuristic_solver
+        theta, sigma_g = args.theta, args.grid_sigma
+        started = time.perf_counter()
+        choice, axis, _, values = heuristics.search(
+            qp, solver, sigma_g, theta, 1, args.eps, self.oracle
+        )
+        search_seconds = time.perf_counter() - started
+        self.landscape = (axis, values)
+        alpha, c0 = solvers.constants(qp, solver, choice.rho, choice.tau)
+        p.update(
+            oracle_rho=choice.rho,
+            oracle_tau=choice.tau,
+            oracle_work=choice.work,
+            oracle_alpha=alpha,
+            oracle_c0=c0,
+            oracle_kappa=solvers.schur_condition(qp, choice.rho, choice.tau),
+            search_seconds=search_seconds,
+        )
+        pilot = pilot_distance(qp, solver, args)
+        p.update(pilot)
+        distance = heuristics.Distance(
+            pilot["pilot_a"], pilot["pilot_b"], pilot["pilot_c"], pilot["pilot_e"]
+        )
+        started = time.perf_counter()
+        pilot_choice, *_ = heuristics.search(
+            qp, solver, sigma_g, theta, 1, args.eps, distance
+        )
+        p.update(
+            pilot_rho=pilot_choice.rho,
+            pilot_tau=pilot_choice.tau,
+            pilot_work=pilot_choice.work,
+            pilot_search_seconds=time.perf_counter() - started,
+        )
+        started = time.perf_counter()
+        c_in, c_test = calibrate(qp, args, choice.rho, choice.tau)
+        p.update(
+            c_in=c_in, c_test=c_test, calibration_seconds=time.perf_counter() - started
+        )
+        started = time.perf_counter()
+        p["sigma_star"] = heuristics.sigma_star(alpha, c0, theta, 1)
+        p["sigma_star_seconds"] = time.perf_counter() - started
+        p["stride_star"] = heuristics.stride_star(
+            c_in, c_test, sigma_g, theta, alpha, c0
+        )
+        p["stride_best"] = heuristics.stride_best(
+            c_in, c_test, sigma_g, theta, alpha, c0
+        )
+        p["stride_exact"] = heuristics.stride_exact(
+            c_in, c_test, sigma_g, theta, alpha, c0
+        )
+        for tag, dist in (("oracle", self.oracle), ("pilot", distance)):
+            started = time.perf_counter()
+            rho, tau, sigma, stride, rounds = joint(
+                qp, solver, args, dist, c_in, c_test
+            )
+            p.update(
+                {
+                    f"all_{tag}_rho": rho,
+                    f"all_{tag}_tau": tau,
+                    f"all_{tag}_sigma": sigma,
+                    f"all_{tag}_stride": stride,
+                    f"all_{tag}_rounds": rounds,
+                    f"all_{tag}_seconds": time.perf_counter() - started,
+                }
+            )
+
+
+def pilot_distance(qp: LassoQP, solver: str, args) -> dict:
+    """The four numbers of ``d_H^2`` from a low-accuracy run of the method."""
+    rho, tau = args.pilot_rho, args.pilot_tau
+    started = time.perf_counter()
+    trace = drs.solve(
+        qp,
+        solver,
+        rho,
+        tau,
+        args.theta,
+        args.grid_sigma,
+        1,
+        heuristics.delta_for(rho, tau, args.pilot_eps, args.pilot_eps),
+        max_outer=args.max_outer,
+        max_inner=args.max_inner,
+        max_inner_per_outer=args.max_inner_per_outer,
+        time_limit=args.time_limit,
+    )
+    Ax = qp.A(trace.x)
+    y = trace.nu + rho * (Ax - trace.zbar)
+    distance = heuristics.Distance.from_pair(qp, trace.x, y, "pilot")
+    return dict(
+        pilot_seconds=time.perf_counter() - started,
+        pilot_status=trace.stopped_by,
+        pilot_outer=len(trace.steps),
+        pilot_inner=trace.inner_steps,
+        pilot_a=distance.a,
+        pilot_b=distance.b,
+        pilot_c=distance.c,
+        pilot_e=distance.e,
+    )
+
+
+def calibrate(qp: LassoQP, args, rho: float, tau: float) -> tuple[float, float]:
+    """Median seconds of one inner iteration (``c_in``) and one check (``c_test``).
+
+    The inner iterations are timed ``CALIBRATION_DEPTH`` at a time after the
+    first step of a solve (which, for the Schur solvers, also forms the start
+    residual), from random pairs at ``W = 0``; the checks on the same pairs.
+    Products are not counted.
+    """
+    before = qp.products
+    rng = np.random.default_rng(12345)
+    inner = solvers.make(args.solver, qp, rho, tau, rank=args.rank, seed=0)
+    w_x, w_z = np.zeros(qp.n), np.zeros(qp.mc)
+    steps, tests = [], []
+    for _ in range(args.calibration_repetitions):
+        x = rng.standard_normal(qp.n)
+        nu = rng.standard_normal(qp.mc)
+        began = time.perf_counter()
+        c = drs.check(qp, x, nu, w_x, w_z, rho, tau)
+        tests.append(time.perf_counter() - began)
+        inner.begin(w_x, w_z, x, nu, c.r_x, c.r_z)
+        inner.advance(1)
+        count = inner.steps
+        began = time.perf_counter()
+        inner.advance(CALIBRATION_DEPTH)
+        elapsed = time.perf_counter() - began
+        if inner.steps > count:
+            steps.append(elapsed / (inner.steps - count))
+    qp.products = before
+    return statistics.median(steps), statistics.median(tests)
+
+
+def joint(qp, solver, args, distance, c_in, c_test, rounds: int = 10):
+    """All three heuristics: alternate ``(rho, tau) | (sigma, s)`` and back."""
+    sigma, stride = args.grid_sigma, 1
+    rho = tau = nan
+    for count in range(1, rounds + 1):
+        choice, *_ = heuristics.search(
+            qp, solver, sigma, args.theta, stride, args.eps, distance
+        )
+        alpha, c0 = solvers.constants(qp, solver, choice.rho, choice.tau)
+        new_sigma, new_stride = heuristics.sigma_and_stride(
+            alpha, c0, args.theta, c_in, c_test
+        )
+        same = (
+            math.isclose(choice.rho, rho, rel_tol=1e-6)
+            and math.isclose(choice.tau, tau, rel_tol=1e-6)
+            and new_stride == stride
+            and math.isclose(new_sigma, sigma, rel_tol=1e-9)
+        )
+        rho, tau, sigma, stride = choice.rho, choice.tau, new_sigma, new_stride
+        if same:
+            return rho, tau, sigma, stride, count
+    return rho, tau, sigma, stride, rounds
+
+
+# -- configurations ------------------------------------------------------------
+
+
+def configurations(args, p: dict) -> list[dict]:
+    """The runs of one instance, in the order of the module docstring."""
+    constants = args.solver in solvers.WITH_CONSTANTS
+    sigma_g = args.grid_sigma
+    rho, tau = float(p["oracle_rho"]), float(p["oracle_tau"])
+    base = dict(rho=rho, tau=tau, sigma=sigma_g, stride=1, heuristic_seconds=0.0)
+    configs = []
+    if "exact" in args.groups:
+        configs.append(dict(base, label="exact", group="exact", sigma=0.0, exact=True))
+    if "osqp" in args.groups:
+        configs.append(dict(base, label="osqp", group="osqp", osqp="default"))
+        configs.append(dict(base, label="osqp_fixed", group="osqp", osqp="fixed"))
+    if "grid" in args.groups:
+        for r in args.grid_rhos:
+            for t in args.grid_taus:
+                configs.append(
+                    dict(
+                        base,
+                        label=f"grid_rho{r:g}_tau{t:g}",
+                        group="grid",
+                        rho=r,
+                        tau=t,
+                    )
+                )
+    search = float(p["search_seconds"])
+    if "rho_tau" in args.groups and constants:
+        configs.append(
+            dict(
+                base, label="rho_tau_oracle", group="rho_tau", heuristic_seconds=search
+            )
+        )
+        configs.append(
+            dict(
+                base,
+                label="rho_tau_pilot",
+                group="rho_tau",
+                rho=float(p["pilot_rho"]),
+                tau=float(p["pilot_tau"]),
+                heuristic_seconds=float(p["pilot_seconds"])
+                + float(p["pilot_search_seconds"]),
+            )
+        )
+    if "sigma" in args.groups:
+        for sigma in admissible_sigmas(args):
+            configs.append(
+                dict(base, label=f"sigma{sigma:g}", group="sigma", sigma=sigma)
+            )
+        if constants:
+            configs.append(
+                dict(
+                    base,
+                    label="sigma_star",
+                    group="sigma",
+                    sigma=float(p["sigma_star"]),
+                    heuristic_seconds=search + float(p["sigma_star_seconds"]),
+                )
+            )
+    if "stride" in args.groups:
+        for stride in args.strides:
+            configs.append(
+                dict(base, label=f"stride{stride}", group="stride", stride=stride)
+            )
+        if constants:
+            configs.append(
+                dict(
+                    base,
+                    label="stride_star",
+                    group="stride",
+                    stride=int(p["stride_best"]),
+                    heuristic_seconds=search + float(p["calibration_seconds"]),
+                )
+            )
+    if "all" in args.groups and constants:
+        calibration = float(p["calibration_seconds"])
+        for tag in ("oracle", "pilot"):
+            extra = float(p["pilot_seconds"]) if tag == "pilot" else 0.0
+            configs.append(
+                dict(
+                    base,
+                    label=f"all_{tag}",
+                    group="all",
+                    rho=float(p[f"all_{tag}_rho"]),
+                    tau=float(p[f"all_{tag}_tau"]),
+                    sigma=float(p[f"all_{tag}_sigma"]),
+                    stride=int(p[f"all_{tag}_stride"]),
+                    heuristic_seconds=float(p[f"all_{tag}_seconds"])
+                    + calibration
+                    + extra,
+                )
+            )
+    return configs
+
+
+def _thin(count: int, limit: int) -> list[int]:
+    """At most ``limit`` indices: the first quarter in full, then evenly spaced."""
+    if count <= limit:
+        return list(range(count))
+    head = limit // 4
+    spaced = np.linspace(head, count - 1, limit - head).round().astype(int)
+    return sorted(set(range(head)) | set(spaced.tolist()))
+
+
+def provenance() -> dict:
+    return dict(
+        hostname=platform.node(),
+        cpu_model=cpu_model(),
+        slurm_job_id=os.environ.get("SLURM_JOB_ID", "local"),
+        python=platform.python_version(),
+        numpy=np.__version__,
+        scipy=scipy.__version__,
+    )
+
+
+def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
+    """The OSQP package (direct QDLDL solve) on the same QP."""
+    import osqp
+    import scipy.sparse as sp
+
+    qp = setup.qp
+    P, q, A, lower, upper = qp.osqp_data()
+    options = dict(
+        eps_abs=0.1 * args.eps,
+        eps_rel=0.0,
+        max_iter=1_000_000,
+        time_limit=args.time_limit + OSQP_SETUP_ALLOWANCE,
+        polishing=False,
+        verbose=False,
+    )
+    if config["osqp"] == "fixed":
+        options.update(
+            rho=config["rho"],
+            sigma=config["tau"],
+            alpha=args.theta,
+            adaptive_rho=False,
+            scaling=0,
+        )
+    row = dict(
+        key,
+        group="osqp",
+        solver="osqp_qdldl",
+        contraction="",
+        theta=options.get("alpha", 1.6),
+        sigma="",
+        stride="",
+        rho=options.get("rho", 0.1),
+        tau=options.get("sigma", 1e-6),
+        eps=args.eps,
+        delta="",
+        exact_tolerance="",
+        heuristic_seconds=config["heuristic_seconds"],
+        **provenance(),
+    )
+    started = time.perf_counter()
+    model = osqp.OSQP()
+    try:
+        model.setup(P=sp.triu(P, format="csc"), q=q, A=A, l=lower, u=upper, **options)
+    except Exception as error:  # QDLDL integer overflow, memory
+        seconds = time.perf_counter() - started
+        row.update(
+            converged=False,
+            stopped_by="setup_failed",
+            setup_seconds=seconds,
+            seconds=0.0,
+            total_seconds=seconds,
+            osqp_status=f"setup error {error}",
+            error=str(error),
+        )
+        return row, []
+    setup_seconds = time.perf_counter() - started
+    result = model.solve(raise_error=False)
+    seconds = time.perf_counter() - started - setup_seconds
+    x, y = result.x, result.y
+    if x is None or not np.all(np.isfinite(x)):
+        row.update(
+            converged=False,
+            stopped_by="solver_failed",
+            setup_seconds=setup_seconds,
+            seconds=seconds,
+            total_seconds=setup_seconds + seconds,
+            osqp_status=result.info.status,
+        )
+        return row, []
+    before = qp.products
+    zbar = qp.project(qp.A(x))
+    qp.products = before
+    certificate = checks.certificate(qp, x, y, zbar, 1.0, setup.reference)
+    met = (
+        certificate["h_residual"] <= args.eps
+        and certificate["primal_residual"] <= args.eps
+    )
+    row.update(
+        certificate,
+        converged=met,
+        stopped_by="converged" if met else "tolerance_not_met",
+        outer_iterations=result.info.iter,
+        seconds=seconds,
+        setup_seconds=setup_seconds,
+        total_seconds=setup_seconds + seconds,
+        rho=result.info.rho_estimate if config["osqp"] == "default" else config["rho"],
+        osqp_status=result.info.status,
+    )
+    return row, []
+
+
+def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
+    qp = setup.qp
+    key = dict(
+        study=name,
+        dataset=args.dataset,
+        rows=qp.m,
+        cols=qp.d,
+        seed=setup.seed,
+        label=config["label"],
+    )
+    if "osqp" in config:
+        return run_osqp(args, setup, config, key)
+    rho, tau = config["rho"], config["tau"]
+    sigma, stride = config["sigma"], int(config["stride"])
+    exact = config.get("exact", False)
+    delta = heuristics.delta_for(rho, tau, args.eps, args.eps)
+    want = args.exact_residuals == "all" or (
+        args.exact_residuals == "sweeps" and config["group"] != "grid"
+    )
+    diagnostics = drs.Diagnostics(qp, rho, tau, setup.x_star, setup.y_star, exact=want)
+    trace = drs.solve(
+        qp,
+        args.solver,
+        rho,
+        tau,
+        args.theta,
+        sigma,
+        stride,
+        delta,
+        exact_tolerance=args.near_exact_tolerance if exact else None,
+        max_outer=args.max_outer,
+        max_inner=args.max_inner,
+        max_inner_per_outer=args.max_inner_per_outer,
+        time_limit=args.time_limit,
+        rank=args.rank,
+        seed=setup.seed,
+        diagnostics=diagnostics,
+    )
+    alpha, c0 = solvers.constants(qp, args.solver, rho, tau)
+    contraction = "deterministic" if args.solver in solvers.WITH_CONSTANTS else "none"
+    predicted = (
+        heuristics.work(
+            qp, args.solver, rho, tau, sigma, args.theta, stride, args.eps, setup.oracle
+        )
+        if contraction != "none" and not exact
+        else nan
+    )
+    row = dict(
+        key,
+        group=config["group"],
+        solver=args.solver,
+        contraction=contraction,
+        theta=args.theta,
+        sigma=sigma,
+        stride=stride,
+        rho=rho,
+        tau=tau,
+        eps=args.eps,
+        delta=delta,
+        exact_tolerance=args.near_exact_tolerance if exact else "",
+        converged=trace.converged,
+        stopped_by=trace.stopped_by,
+        outer_iterations=len(trace.steps),
+        inner_steps=trace.inner_steps,
+        checks=sum(trace.checks),
+        products=trace.products,
+        restarts=trace.restarts,
+        seconds=trace.seconds,
+        setup_seconds=trace.setup_seconds,
+        setup_products=trace.setup_products,
+        heuristic_seconds=config["heuristic_seconds"],
+        total_seconds=trace.seconds + config["heuristic_seconds"],
+        alpha=alpha,
+        c0=c0,
+        kappa=solvers.schur_condition(qp, rho, tau),
+        predicted_work=predicted,
+        final_zeta=trace.zeta[-1] if trace.zeta else nan,
+        final_e=trace.e[-1] if trace.e else nan,
+        final_p=trace.p[-1] if trace.p else nan,
+        osqp_status="",
+        error="",
+        **provenance(),
+    )
+    row.update(
+        checks.certificate(qp, trace.x, trace.nu, trace.zbar, rho, setup.reference)
+    )
+    row.update(
+        checks.theory_checks(
+            trace,
+            sigma,
+            args.theta,
+            stride,
+            delta,
+            alpha,
+            c0,
+            relative=not exact and contraction != "none",
+        )
+    )
+    count = len(trace.steps)
+    # Through outer iteration k inclusive, so thinned histories keep the totals.
+    inner_total = np.cumsum(trace.steps).tolist()
+    checks_total = np.cumsum(trace.checks).tolist()
+    history = [
+        dict(
+            key,
+            k=k,
+            zeta=trace.zeta[k],
+            e=trace.e[k],
+            p=trace.p[k],
+            e0=trace.e0[k],
+            steps=trace.steps[k],
+            checks=trace.checks[k],
+            inner_total=inner_total[k],
+            checks_total=checks_total[k],
+            accepted_by=trace.accepted_by[k],
+            elapsed=trace.elapsed[k],
+            dist=trace.dist[k] if k < len(trace.dist) else nan,
+            residual=trace.residual[k] if k < len(trace.residual) else nan,
+            h_norm=trace.dual_residual[k],
+            primal_norm=trace.primal_residual[k],
+        )
+        for k in _thin(count, args.history_rows)
+    ]
+    return row, history
+
+
+# -- files -----------------------------------------------------------------------
+
+
+def _append(path: Path, fields: list[str], rows: list[dict]) -> None:
+    if not rows:
+        return
+    new = not path.exists()
+    with path.open("a", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        if new:
+            writer.writeheader()
+        writer.writerows(rows)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def seed_paths(directory: Path, seed: int) -> dict[str, Path]:
+    """The tables of one instance: ``<study>/seed<k>/<table>.csv``.
+
+    One directory per instance, so that one Slurm task per seed never appends
+    to a file another task writes.
+    """
+    folder = directory / f"seed{seed}"
+    return {
+        key: folder / f"{key}.csv"
+        for key in ("runs", "histories", "parameters", "landscape")
+    }
+
+
+def read_tables(directory: Path, table: str) -> list[dict]:
+    """``table`` (``runs``, ``histories``, ...) of every instance of a study."""
+    rows = []
+    for path in sorted(directory.glob(f"seed*/{table}.csv")):
+        rows.extend(_read(path))
+    return rows
+
+
+def _read(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open(newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def main(argv: list[str] | None = None) -> Path:
+    args = build_parser().parse_args(argv)
+    if not (os.environ.get("SLURM_JOB_ID") or args.allow_local):
+        raise SystemExit(
+            "these experiments compute inside a Slurm allocation; pass "
+            "--allow-local on a workstation (never on a login node)"
+        )
+    spec = matrix_source(args)
+    name = study_name(args, spec)
+    directory = args.results_dir / name
+    directory.mkdir(parents=True, exist_ok=True)
+    settings_path = directory / "settings.json"
+    settings = {
+        key: (str(value) if isinstance(value, Path) else value)
+        for key, value in vars(args).items()
+        if key not in ("force", "allow_local", "results_dir", "seeds")
+    }
+    settings.update(
+        matrix_source=spec,
+        admissible_sigmas=admissible_sigmas(args),
+        sigma_limit=heuristics.sigma_limit(args.theta),
+        source_sha256=source_hash(),
+    )
+    if args.force:
+        for seed in args.seeds:
+            for path in seed_paths(directory, seed).values():
+                path.unlink(missing_ok=True)
+        settings_path.unlink(missing_ok=True)
+    if settings_path.exists():
+        if json.loads(settings_path.read_text()) != settings:
+            raise SystemExit(
+                f"{directory} holds a study with other settings or sources; "
+                "use another --name or --force"
+            )
+    else:
+        # Tasks of one study (one per seed) may start together: write the
+        # same content atomically.
+        temporary = settings_path.with_suffix(f".{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(settings, indent=2) + "\n")
+        temporary.replace(settings_path)
+    for seed in args.seeds:
+        paths = seed_paths(directory, seed)
+        paths["runs"].parent.mkdir(exist_ok=True)
+        done = {(int(r["seed"]), r["label"]) for r in _read(paths["runs"])}
+        stored = {int(r["seed"]): r for r in _read(paths["parameters"])}
+        if seed in stored:
+            pending_labels = {
+                c["label"] for c in configurations(args, stored[seed])
+            } - {label for s, label in done if s == seed}
+            if not pending_labels:
+                continue
+        setup = Setup(args, seed, spec, stored.get(seed))
+        if seed not in stored:
+            row = dict(
+                study=name,
+                dataset=args.dataset,
+                rows=setup.qp.m,
+                cols=setup.qp.d,
+                seed=seed,
+                **setup.parameters,
+            )
+            axis, values = setup.landscape
+            _append(
+                paths["landscape"],
+                ["seed", "log10_rho", "log10_tau", "log10_work"],
+                [
+                    dict(
+                        seed=seed,
+                        log10_rho=axis[i],
+                        log10_tau=axis[j],
+                        log10_work=math.log10(values[i, j])
+                        if 0.0 < values[i, j] < math.inf
+                        else nan,
+                    )
+                    for i in range(len(axis))
+                    for j in range(len(axis))
+                ],
+            )
+            _append(paths["parameters"], PARAMETER_FIELDS, [row])
+            stored[seed] = {k: str(v) for k, v in row.items()}
+            p = setup.parameters
+            print(
+                f"{name} seed={seed}: oracle rho={p['oracle_rho']:.3g} "
+                f"tau={p['oracle_tau']:.3g}, pilot rho={p['pilot_rho']:.3g} "
+                f"tau={p['pilot_tau']:.3g}, sigma*={p['sigma_star']:.3g}, "
+                f"s*={p['stride_best']}, all_oracle=({p['all_oracle_rho']:.3g}, "
+                f"{p['all_oracle_tau']:.3g}, {p['all_oracle_sigma']:.3g}, "
+                f"{p['all_oracle_stride']})",
+                flush=True,
+            )
+        for config in configurations(args, stored[seed]):
+            if (seed, config["label"]) in done:
+                continue
+            row, history = run_one(args, setup, name, config)
+            # The history first: a run counts as done once it is in runs.csv.
+            _append(paths["histories"], HISTORY_FIELDS, history)
+            _append(paths["runs"], RUN_FIELDS, [row])
+            print(
+                f"{name} seed={seed} {config['label']}: {row['stopped_by']} after "
+                f"{row.get('outer_iterations', '')} outer, "
+                f"{row.get('inner_steps', '')} inner, "
+                f"{float(row.get('seconds', nan)):.2f} s",
+                flush=True,
+            )
+    return directory
+
+
+if __name__ == "__main__":
+    main()

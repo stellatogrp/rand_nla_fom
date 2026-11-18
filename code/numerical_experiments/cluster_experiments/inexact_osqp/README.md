@@ -1,0 +1,116 @@
+# Inexact OSQP on the LASSO
+
+`inexact_osqp/` implements the proposals of the subsection "OSQP with an
+inexact quadratic solve" of `tex/General_inexactness.tex` (`sec:osqp`, in
+the ADMM section) and tests them on the LASSO instances of the earlier
+studies (`studies_v1`, `studies_v2`: the `random_normal` design,
+100,000 by 50,000, `lambda = 0.01 ||D'b||_inf`). It imports the LASSO from
+`studies/problems.py` (and through it the sealed engine
+`releases/regression_v9`) and changes nothing else in this project.
+
+## The quadratic program
+
+The LASSO is lifted to OSQP's problem `minimize 1/2 x'Px + q'x` subject to
+`l <= Ax <= u` exactly as the earlier OSQP baselines lift it
+(`experiments.baselines.qp_data`): `x = (u, v, r)`, `beta = u - v`,
+`r = D beta - b`,
+
+```text
+P = diag(0, 0, I),  q = (lambda 1, lambda 1, 0),
+A = [[D, -D, -I], [I, 0, 0], [0, I, 0]],  l = (b, 0, 0),  u = (b, inf, inf),
+```
+
+`n = 2d + m = 200,000` variables and as many constraint rows at full size.
+`inexact_osqp/qp.py` applies it with one product with `D` or `D'` per product
+with `A` or `A'`, gives the KKT pair `(x*, y*)` of the QP in closed form from
+the LASSO reference solution (FISTA and a polish, as in the earlier studies;
+stationarity about `1e-14`), and the extreme eigenvalues of `P + rho A'A` in
+closed form from `||D||` (checked against dense eigenvalues in the tests).
+
+OSQP itself (version 1.1.3, its direct QDLDL solve) cannot solve these
+instances: its setup stops with "Integer overflow in L nonzero count" after
+about 10 s (the LDL factor of the 400,000-row KKT matrix of this random sparse
+design has more than 2^31 nonzeros). It works on shrunken designs, where
+factorizing takes 12 s at 6,000 by 3,000 and 59 s at 10,000 by 5,000
+(workstation timings, 2026-11-17).
+
+## The method
+
+`inexact_osqp/drs.py` is the paper's reordered relaxed Douglas-Rachford
+method. With `H = diag(tau I, rho I)` and the state `W = (w_x, w_z)`, an
+approximate KKT pair `(x, nu)` of the quadratic subproblem gives
+
+```text
+h = Px + q + A'nu,        zbar = Pi(Ax + nu/rho),
+zeta = (h/tau, Ax - zbar),  e = (x + h/tau - w_x, Ax - nu/rho - w_z).
+```
+
+A check stops when `||zeta||_H <= delta`, accepts when
+`||e||_H <= sigma ||e - zeta||_H`, and otherwise runs `s` more inner
+iterations; an accepted pair updates `w_x -= theta h/tau`,
+`w_z -= theta (Ax - zbar)`, and warm-starts the next subproblem. Every pair
+uses `delta = min(eps/sqrt(tau), sqrt(rho) eps)`, so that every run
+certifies `||h|| <= eps` and `||Ax - zbar|| <= eps` (the paper's consistent
+accuracy criterion). `sigma` must be below `min(1, (2 - theta)/theta)`: 0.25
+at OSQP's default relaxation `theta = 1.6`. A test checks that with exact
+solves the iteration reproduces OSQP's own updates through
+`S_k = (2F - I) W_k`.
+
+## Inner solvers
+
+| `--solver` | System | `(alpha, C_0)` |
+| --- | --- | --- |
+| `gmres_kkt` | GMRES on the rescaled KKT system (`eq:osqp-gmres-system`), residual norm `= ||e||_H` | `(1 - Lambda^-2, 1)`, `Lambda = 1 + ||P||/tau + sqrt(rho/tau) ||A||` |
+| `gmres_schur` | GMRES on `(P + tau I + rho A'A) x = c_k`, `nu = rho (Ax - w_z)` | `(((sqrt k - 1)/(sqrt k + 1))^2, 4 (1 + rho ||A||^2/tau))` |
+| `cg_schur` | conjugate gradients on the same system | as `gmres_schur` with `C_0` times `k` |
+| `nystrom_schur` | Nystrom-preconditioned CG (Frangella, Tropp, Udell), rank 128 | none claimed |
+
+`k` is the condition number of the Schur complement. GMRES is the earlier
+studies' implementation (restart 200), copied. The tests check each
+contraction bound step by step from a warm start.
+
+## Heuristics
+
+`inexact_osqp/heuristics.py`, with the constants of the relaxed inexact
+proximal point method (`c_{sigma,theta}`, `G_{sigma,theta}`, `D_{sigma,theta}`):
+
+- **`(rho, tau)`**: the minimizer of the leading work term
+  `W(rho, tau) = d_H^2 / (c delta^2) (s + log D / log(1/alpha))`
+  (`eq:osqp-parameter-work-objective`) over a grid in `(log rho, log tau)`
+  (`10^-4` to `10^4`, 8 points per decade), refined by Nelder-Mead.
+  `d_H^2 = tau ||x*||^2 + rho ||Ax* - y*/rho||^2` from `W_0 = 0` needs four
+  numbers, from the reference solution (*oracle*) or from a run of the method
+  itself at `rho = tau = 1` to `--pilot-eps` (*pilot*, its time charged).
+- **`sigma*`**: the minimizer of `W` over `sigma` at fixed `(rho, tau, s)`,
+  that is of `(s log(1/alpha) + log D_{sigma,theta}) / c_{sigma,theta}`.
+- **`s*`**: Lemma 4.2 with `D_{sigma,theta}`, in its `K_up -> infinity` form
+  as in the earlier studies, with the costs `c_in` and `c_test` timed on the
+  instance; the better neighboring integer is run.
+- **All three jointly**: alternate the `(rho, tau)` search at the current
+  `(sigma, s)` with `sigma*` and `s*` at the current `(rho, tau)`.
+
+## Running
+
+```bash
+uv run python -m inexact_osqp.run --allow-local --rows 6000 --cols 3000 \
+  --solver gmres_schur --seeds 0 1 --results-dir results/inexact_osqp_local --name small
+uv run python -m inexact_osqp.summarize --results-dir results/inexact_osqp_local
+uv run python -m plots.inexact_osqp --results-dir results/inexact_osqp_local
+```
+
+`--help` lists the flags; `run.py`'s docstring has the table of
+configurations per instance (near-exact, OSQP, the `(rho, tau)` grid, the
+heuristic pairs, the `sigma` and stride sweeps with `sigma*` and `s*`, and
+all heuristics jointly). Each instance writes `seed<k>/runs.csv`,
+`histories.csv`, `parameters.csv`, and `landscape.csv`, so one Slurm task can
+run each seed; `summarize` writes `summary.csv` (five checks per run:
+convergence, the certificate, the relaxed one-step decrease, the outer bound,
+and the per-step and total inner work bounds of Theorem 4.3) and
+`heuristics.csv` (each heuristic against the best run of its sweep, and the
+rank correlation between the predicted `W` and the measured inner work over
+the grid). `plots.inexact_osqp` draws `rho_tau` and `sweeps` per study and an
+`overview`.
+
+On Della a campaign is a list of tasks, one study and one seed per line
+(`inexact_osqp_v1/studies.txt`), run as a Slurm array by
+`slurm/inexact_osqp.slurm`; see `inexact_osqp_v1/README.md`.

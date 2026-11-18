@@ -1,0 +1,385 @@
+"""Summarize the inexact OSQP studies: checks, and heuristics against the sweeps.
+
+    uv run python -m inexact_osqp.summarize --results-dir results/inexact_osqp_v1
+
+Reads every ``<results-dir>/<study>/seed*/runs.csv`` written by
+:mod:`inexact_osqp.run` and writes two tables to ``<results-dir>``:
+
+``summary.csv``, one row per study and label (medians over the instances),
+with five checks per run:
+
+* ``converged``: the terminal test stopped the run (OSQP rows: the common
+  residuals met ``eps``);
+* ``certificate``: ``||h|| <= eps`` and ``||A x - zbar|| <= eps`` at the
+  returned point (what ``delta = min(eps/sqrt(tau), sqrt(rho) eps)``
+  guarantees), up to a relative ``1e-6``;
+* ``decrease``: the relaxed one-step decrease toward the reference fixed
+  point and the update bound hold at every accepted update, up to ``1e-10``;
+* ``outer``: the outer bound ``K_delta <= d_H^2 / (c delta^2)`` holds;
+* ``work``: no per-step violation of Theorem ``thm:deterministic-inner-work``
+  and the total within its bound (runs with exact residuals and constants;
+  the others pass).
+
+``heuristics.csv``, one row per study, instance, and heuristic, comparing
+the heuristic's run with the best run of the sweep it chooses from (fewest
+inner iterations, and least time):
+
+* ``rho_tau_oracle``, ``rho_tau_pilot`` against the ``(rho, tau)`` grid (all at
+  ``--grid-sigma``, ``s = 1``), with the rank of the heuristic among the grid
+  and the Spearman correlation between the predicted ``W`` and the measured
+  inner iterations over the converged grid runs;
+* ``sigma_star`` against the ``sigma`` sweep (at the oracle pair, ``s = 1``);
+* ``stride_star`` against the stride sweep (at the oracle pair, ``--grid-sigma``);
+* ``all_oracle``, ``all_pilot`` against every converged inexact run of the
+  instance, and against ``exact`` and the OSQP rows.
+
+Ratios above one mean the heuristic did worse than the best of the sweep;
+``heuristic_seconds`` (the search, pilot, and calibration) is reported
+separately and also included in ``total_ratio``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import math
+import statistics
+from collections import defaultdict
+from pathlib import Path
+
+from scipy.stats import spearmanr
+
+from .run import read_tables
+
+TOLERANCE = 1e-10
+SUMMARY_FIELDS = [
+    "study",
+    "rows",
+    "cols",
+    "label",
+    "group",
+    "solver",
+    "instances",
+    "converged",
+    "certificate_ok",
+    "decrease_ok",
+    "outer_ok",
+    "work_ok",
+    "rho",
+    "tau",
+    "sigma",
+    "stride",
+    "outer_iterations",
+    "inner_steps",
+    "inner_per_outer",
+    "checks",
+    "products",
+    "seconds",
+    "heuristic_seconds",
+    "total_seconds",
+    "predicted_work",
+    "objective_error",
+    "solution_error",
+    "worst_decrease_violation",
+    "worst_ratio_violation",
+    "worst_per_step_ratio",
+    "worst_total_ratio",
+    "hosts",
+]
+HEURISTIC_FIELDS = [
+    "study",
+    "seed",
+    "heuristic",
+    "against",
+    "converged",
+    "value",
+    "best_label",
+    "best_value",
+    "inner_ratio",
+    "seconds_ratio",
+    "total_ratio",
+    "rank",
+    "candidates",
+    "spearman",
+    "best_seconds_label",
+]
+
+
+def _float(row: dict, key: str) -> float:
+    value = row.get(key)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _true(row: dict, key: str) -> bool:
+    return str(row.get(key)) == "True"
+
+
+def checks(row: dict) -> dict:
+    eps = _float(row, "eps")
+    converged = _true(row, "converged")
+    certificate = (
+        _float(row, "h_residual") <= eps * (1 + 1e-6)
+        and _float(row, "primal_residual") <= eps * (1 + 1e-6)
+        if converged
+        else False
+    )
+    if row.get("group") == "osqp":
+        return dict(
+            converged=converged,
+            certificate_ok=certificate,
+            decrease_ok=True,
+            outer_ok=True,
+            work_ok=True,
+        )
+    decrease = _float(row, "decrease_violation")
+    ratio = _float(row, "ratio_violation")
+    decrease_ok = (math.isnan(decrease) or decrease <= TOLERANCE) and (
+        math.isnan(ratio) or ratio <= TOLERANCE
+    )
+    outer = _float(row, "outer_ratio")
+    per_step = _float(row, "per_step_violations")
+    total = _float(row, "total_ratio")
+    work_ok = (math.isnan(per_step) or per_step == 0) and (
+        math.isnan(total) or total <= 1.0
+    )
+    return dict(
+        converged=converged,
+        certificate_ok=certificate,
+        decrease_ok=decrease_ok,
+        outer_ok=math.isnan(outer) or outer <= 1.0,
+        work_ok=work_ok,
+    )
+
+
+def _median(values) -> float:
+    values = [v for v in values if not math.isnan(v)]
+    return statistics.median(values) if values else math.nan
+
+
+def _worst(values) -> float:
+    values = [v for v in values if not math.isnan(v)]
+    return max(values) if values else math.nan
+
+
+def summarize_study(rows: list[dict]) -> list[dict]:
+    by_label = defaultdict(list)
+    for row in rows:
+        by_label[row["label"]].append(row)
+    out = []
+    for label, group in by_label.items():
+        done = [r for r in group if _true(r, "converged")]
+        results = [checks(r) for r in group]
+        first = group[0]
+
+        def med(key, pool=done):
+            return _median([_float(r, key) for r in pool])
+
+        out.append(
+            dict(
+                study=first["study"],
+                rows=first["rows"],
+                cols=first["cols"],
+                label=label,
+                group=first["group"],
+                solver=first["solver"],
+                instances=len(group),
+                converged=sum(c["converged"] for c in results),
+                certificate_ok=sum(c["certificate_ok"] for c in results),
+                decrease_ok=sum(c["decrease_ok"] for c in results),
+                outer_ok=sum(c["outer_ok"] for c in results),
+                work_ok=sum(c["work_ok"] for c in results),
+                rho=med("rho", group),
+                tau=med("tau", group),
+                sigma=med("sigma", group),
+                stride=med("stride", group),
+                outer_iterations=med("outer_iterations"),
+                inner_steps=med("inner_steps"),
+                inner_per_outer=_median(
+                    [
+                        _float(r, "inner_steps") / max(_float(r, "outer_iterations"), 1)
+                        for r in done
+                    ]
+                ),
+                checks=med("checks"),
+                products=med("products"),
+                seconds=med("seconds"),
+                heuristic_seconds=med("heuristic_seconds", group),
+                total_seconds=med("total_seconds"),
+                predicted_work=med("predicted_work", group),
+                objective_error=_worst([_float(r, "objective_error") for r in done]),
+                solution_error=_worst([_float(r, "solution_error") for r in done]),
+                worst_decrease_violation=_worst(
+                    [_float(r, "decrease_violation") for r in group]
+                ),
+                worst_ratio_violation=_worst(
+                    [_float(r, "ratio_violation") for r in group]
+                ),
+                worst_per_step_ratio=_worst(
+                    [_float(r, "per_step_max_ratio") for r in group]
+                ),
+                worst_total_ratio=_worst([_float(r, "total_ratio") for r in group]),
+                hosts=" ".join(sorted({r.get("hostname", "") for r in group})),
+            )
+        )
+    return out
+
+
+def _compare(study, seed, name, against, row, pool, spearman=math.nan) -> dict:
+    """The heuristic's ``row`` against the converged runs of ``pool``."""
+    pool = [r for r in pool if _true(r, "converged")]
+    entry = dict(
+        study=study,
+        seed=seed,
+        heuristic=name,
+        against=against,
+        converged=_true(row, "converged") if row else False,
+        candidates=len(pool),
+        spearman=spearman,
+    )
+    if not row or not pool:
+        return entry
+    best = min(pool, key=lambda r: _float(r, "inner_steps"))
+    fastest = min(pool, key=lambda r: _float(r, "seconds"))
+    value = _float(row, "inner_steps")
+    entry.update(
+        value=value,
+        best_label=best["label"],
+        best_value=_float(best, "inner_steps"),
+        inner_ratio=value / max(_float(best, "inner_steps"), 1.0),
+        seconds_ratio=_float(row, "seconds") / _float(fastest, "seconds"),
+        total_ratio=_float(row, "total_seconds") / _float(fastest, "seconds"),
+        rank=1 + sum(_float(r, "inner_steps") < value for r in pool),
+        best_seconds_label=fastest["label"],
+    )
+    return entry
+
+
+def heuristic_rows(rows: list[dict]) -> list[dict]:
+    by_seed = defaultdict(dict)
+    for row in rows:
+        by_seed[row["seed"]][row["label"]] = row
+    out = []
+    for seed, runs in sorted(by_seed.items(), key=lambda item: int(item[0])):
+        study = next(iter(runs.values()))["study"]
+        grid = [r for r in runs.values() if r["group"] == "grid"]
+        converged = [r for r in grid if _true(r, "converged")]
+        rho_spearman = math.nan
+        if len(converged) >= 3:
+            predicted = [_float(r, "predicted_work") for r in converged]
+            measured = [_float(r, "inner_steps") for r in converged]
+            if not any(math.isnan(v) for v in predicted):
+                rho_spearman = float(spearmanr(predicted, measured).statistic)
+        for name in ("rho_tau_oracle", "rho_tau_pilot"):
+            if name in runs:
+                out.append(
+                    _compare(study, seed, name, "grid", runs[name], grid, rho_spearman)
+                )
+        sweep = [
+            r
+            for r in runs.values()
+            if r["group"] == "sigma" and r["label"] != "sigma_star"
+        ]
+        if "sigma_star" in runs:
+            out.append(
+                _compare(study, seed, "sigma_star", "sigma", runs["sigma_star"], sweep)
+            )
+        sweep = [
+            r
+            for r in runs.values()
+            if r["group"] == "stride" and r["label"] != "stride_star"
+        ]
+        if "stride_star" in runs:
+            out.append(
+                _compare(
+                    study, seed, "stride_star", "stride", runs["stride_star"], sweep
+                )
+            )
+        inexact = [
+            r
+            for r in runs.values()
+            if r["group"] in ("grid", "rho_tau", "sigma", "stride")
+        ]
+        for name in ("all_oracle", "all_pilot"):
+            if name in runs:
+                out.append(_compare(study, seed, name, "inexact", runs[name], inexact))
+                for other in ("exact", "osqp", "osqp_fixed"):
+                    if other in runs:
+                        out.append(
+                            _compare(
+                                study, seed, name, other, runs[name], [runs[other]]
+                            )
+                        )
+    return out
+
+
+def _write(path: Path, fields: list[str], rows: list[dict]) -> None:
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _fmt(value) -> str:
+    if isinstance(value, float):
+        if math.isnan(value):
+            return ""
+        return f"{value:.3g}"
+    return str(value)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--results-dir", type=Path, required=True)
+    args = parser.parse_args(argv)
+    summary, heuristics = [], []
+    for directory in sorted(p for p in args.results_dir.iterdir() if p.is_dir()):
+        rows = read_tables(directory, "runs")
+        if not rows:
+            continue
+        summary.extend(summarize_study(rows))
+        heuristics.extend(heuristic_rows(rows))
+    if not summary:
+        raise SystemExit(f"no runs.csv under {args.results_dir}/*/seed*/")
+    _write(args.results_dir / "summary.csv", SUMMARY_FIELDS, summary)
+    _write(args.results_dir / "heuristics.csv", HEURISTIC_FIELDS, heuristics)
+    shown = [
+        "study",
+        "label",
+        "instances",
+        "converged",
+        "certificate_ok",
+        "decrease_ok",
+        "outer_ok",
+        "work_ok",
+        "outer_iterations",
+        "inner_steps",
+        "seconds",
+    ]
+    print("  ".join(shown))
+    for row in summary:
+        print("  ".join(_fmt(row[k]) for k in shown))
+    print()
+    for row in heuristics:
+        print(
+            f"{row['study']} seed={row['seed']} "
+            f"{row['heuristic']} vs {row['against']}: "
+            f"inner x{_fmt(row.get('inner_ratio', math.nan))}, "
+            f"time x{_fmt(row.get('seconds_ratio', math.nan))} "
+            f"(rank {row.get('rank', '')}/{row['candidates']}, "
+            f"best {row.get('best_label', '')})"
+        )
+    failed = [
+        r
+        for r in summary
+        if r["group"] != "osqp"
+        and min(r["decrease_ok"], r["outer_ok"], r["work_ok"]) < r["instances"]
+    ]
+    if failed:
+        print(f"\ntheory checks failed in {len(failed)} study/label rows")
+
+
+if __name__ == "__main__":
+    main()

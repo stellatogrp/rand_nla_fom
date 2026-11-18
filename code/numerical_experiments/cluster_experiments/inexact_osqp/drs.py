@@ -1,0 +1,286 @@
+"""Inexact OSQP: the reordered relaxed Douglas-Rachford method of the paper.
+
+``tex/General_inexactness.tex``, subsection "OSQP with an inexact quadratic
+solve" (``sec:osqp``).  The state is ``W = (w_x, w_z)``, the norm is
+``||(a, c)||_H^2 = tau ||a||^2 + rho ||c||^2``, and for an approximate KKT
+pair ``(x, nu)`` of the quadratic subproblem
+
+    h = P x + q + A'nu,          zbar = Pi_Z(A x + nu/rho),
+    zeta = (h/tau, A x - zbar),  e = (x + h/tau - w_x, A x - nu/rho - w_z),
+    e - zeta = (x - w_x, zbar - nu/rho - w_z).
+
+A check stops the method if ``||zeta||_H <= delta`` (terminal test), accepts
+the pair if ``||e||_H <= sigma ||e - zeta||_H`` (relative test), and otherwise
+runs ``stride`` more inner iterations.  An accepted pair updates
+
+    w_x <- w_x - theta h / tau,   w_z <- w_z - theta (A x - zbar),
+
+and the next subproblem starts from it (the graph warm start).  A check
+computes ``A x`` and ``A'nu`` (two products); the Schur solvers reconstruct
+``nu = rho (A x - w_z)`` from the same ``A x``.
+
+``exact_tolerance`` replaces the relative test by ``||e||_H <= tolerance *
+||c_hat||`` (``c_hat`` the rescaled right-hand side), the near-exact
+baseline: OSQP's own iteration, reordered, with the linear system solved to
+rounding.  An inner solver that cannot make progress (its Krylov space holds
+the solution) has its pair accepted as ``stalled``.
+
+The clock counts the algorithm (inner solver setup, checks, inner
+iterations, updates).  The diagnostics (``Diagnostics``: the distance to the
+reference fixed point and ``||R(W_k)||_H`` by an exact solve) run with the
+clock paused and their products uncounted.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import scipy.sparse.linalg as spla
+
+from . import solvers
+from .qp import LassoQP
+
+Array = np.ndarray
+nan = float("nan")
+EXACT_RTOL = 1e-13
+
+
+@dataclass
+class Trace:
+    """One run: per outer iteration lists (index ``k``) and totals."""
+
+    converged: bool = False
+    stopped_by: str = ""
+    seconds: float = 0.0
+    setup_seconds: float = 0.0
+    setup_products: int = 0
+    inner_steps: int = 0
+    products: int = 0
+    restarts: int = 0
+    zeta: list = field(default_factory=list)  # ||zeta_k||_H at the last check
+    e: list = field(default_factory=list)  # ||e_k||_H at the last check
+    p: list = field(default_factory=list)  # ||e_k - zeta_k||_H
+    e0: list = field(default_factory=list)  # ||e||_H at the first check (warm start)
+    steps: list = field(default_factory=list)  # inner iterations N_k
+    checks: list = field(default_factory=list)
+    accepted_by: list = field(default_factory=list)
+    elapsed: list = field(default_factory=list)
+    dist: list = field(default_factory=list)  # ||W_k - W*||_H
+    residual: list = field(default_factory=list)  # ||R(W_k)||_H
+    dual_residual: list = field(default_factory=list)  # ||h_k||
+    primal_residual: list = field(default_factory=list)  # ||A x_k - zbar_k||
+    x: Array | None = None
+    nu: Array | None = None
+    zbar: Array | None = None
+    h: Array | None = None
+    w_x: Array | None = None
+    w_z: Array | None = None
+
+
+@dataclass
+class Check:
+    """The quantities of one check at ``(x, nu)`` (module docstring)."""
+
+    nu: Array
+    h: Array
+    zbar: Array
+    primal: Array
+    r_x: Array
+    r_z: Array
+    zeta: float
+    e: float
+    p: float
+
+
+def check(qp: LassoQP, x, nu, w_x, w_z, rho: float, tau: float) -> Check:
+    """One check: two products (``A x`` and ``A'nu``); ``nu = None`` is rebuilt."""
+    Ax = qp.A(x)
+    if nu is None:
+        nu = rho * (Ax - w_z)
+    h = qp.P(x) + qp.q + qp.At(nu)
+    zbar = qp.project(Ax + nu / rho)
+    primal = Ax - zbar
+    r_x = h + tau * (x - w_x)
+    r_z = Ax - nu / rho - w_z
+    dx = x - w_x
+    dz = zbar - nu / rho - w_z
+    return Check(
+        nu=nu,
+        h=h,
+        zbar=zbar,
+        primal=primal,
+        r_x=r_x,
+        r_z=r_z,
+        zeta=math.sqrt((h @ h) / tau + rho * (primal @ primal)),
+        e=math.sqrt((r_x @ r_x) / tau + rho * (r_z @ r_z)),
+        p=math.sqrt(tau * (dx @ dx) + rho * (dz @ dz)),
+    )
+
+
+class Diagnostics:
+    """Off-the-clock quantities: ``||W - W*||_H`` and ``||R(W)||_H``."""
+
+    def __init__(self, qp: LassoQP, rho: float, tau: float, x_star, y_star, exact):
+        self.qp, self.rho, self.tau = qp, rho, tau
+        self.exact = exact
+        if x_star is not None:
+            before = qp.products
+            self.w_star = (x_star, qp.A(x_star) - y_star / rho)
+            qp.products = before
+        else:
+            self.w_star = None
+        self.x_last = None
+
+    def distance(self, w_x: Array, w_z: Array) -> float:
+        if self.w_star is None:
+            return nan
+        dx = w_x - self.w_star[0]
+        dz = w_z - self.w_star[1]
+        return math.sqrt(self.tau * (dx @ dx) + self.rho * (dz @ dz))
+
+    def residual(self, w_x: Array, w_z: Array) -> float:
+        """``||R(W)||_H = ||zeta||_H`` at the exact solution of the subproblem."""
+        if not self.exact:
+            return nan
+        qp, rho, tau = self.qp, self.rho, self.tau
+        before = qp.products
+
+        def apply(v):
+            return qp.P(v) + tau * v + rho * qp.At(qp.A(v))
+
+        operator = spla.LinearOperator((qp.n, qp.n), matvec=apply, dtype=float)
+        rhs = tau * w_x - qp.q + rho * qp.At(w_z)
+        x0 = self.x_last if self.x_last is not None else np.zeros(qp.n)
+        x, _ = spla.cg(operator, rhs, x0=x0, rtol=EXACT_RTOL, atol=0.0, maxiter=5000)
+        self.x_last = x
+        Ax = qp.A(x)
+        nu = rho * (Ax - w_z)
+        h = qp.P(x) + qp.q + qp.At(nu)
+        primal = Ax - qp.project(Ax + nu / rho)
+        qp.products = before
+        return math.sqrt((h @ h) / tau + rho * (primal @ primal))
+
+
+def solve(
+    qp: LassoQP,
+    solver: str,
+    rho: float,
+    tau: float,
+    theta: float,
+    sigma: float,
+    stride: int,
+    delta: float,
+    *,
+    exact_tolerance: float | None = None,
+    max_outer: int = 50_000,
+    max_inner: int = 1_000_000,
+    max_inner_per_outer: int = 100_000,
+    time_limit: float = 600.0,
+    rank: int = 128,
+    seed: int = 0,
+    diagnostics: Diagnostics | None = None,
+) -> Trace:
+    """Run inexact OSQP from ``W_0 = 0`` (see the module docstring)."""
+    trace = Trace()
+    start_products = qp.products
+    clock = time.perf_counter()
+    inner = solvers.make(solver, qp, rho, tau, rank=rank, seed=seed)
+    trace.setup_seconds = time.perf_counter() - clock
+    trace.setup_products = inner.setup_products
+    paused = 0.0
+    n, mc = qp.n, qp.mc
+    w_x, w_z = np.zeros(n), np.zeros(mc)
+    x, nu = np.zeros(n), np.zeros(mc)
+
+    def pause_for(function, *args):
+        nonlocal paused
+        began = time.perf_counter()
+        value = function(*args)
+        paused += time.perf_counter() - began
+        return value
+
+    def now() -> float:
+        return time.perf_counter() - clock - paused
+
+    for _ in range(max_outer):
+        if diagnostics is not None:
+            trace.dist.append(pause_for(diagnostics.distance, w_x, w_z))
+            trace.residual.append(pause_for(diagnostics.residual, w_x, w_z))
+        steps_before = inner.steps
+        checks = 0
+        begun = False
+        reference = None
+        while True:
+            c = check(qp, x, nu, w_x, w_z, rho, tau)
+            nu, h, primal, zbar = c.nu, c.h, c.primal, c.zbar
+            zeta, e_norm, p_norm = c.zeta, c.e, c.p
+            checks += 1
+            if checks == 1:
+                trace.e0.append(e_norm)
+            accepted_by = ""
+            if zeta <= delta:
+                accepted_by = "terminal"
+            elif exact_tolerance is None:
+                if e_norm <= sigma * p_norm:
+                    accepted_by = "relative"
+            else:
+                if reference is None:
+                    reference = math.sqrt(
+                        tau * float((w_x - qp.q / tau) @ (w_x - qp.q / tau))
+                        + rho * float(w_z @ w_z)
+                    )
+                if e_norm <= exact_tolerance * max(reference, 1.0):
+                    accepted_by = "exact"
+            stop = ""
+            if not accepted_by:
+                if now() >= time_limit:
+                    stop = "time_limit"
+                elif trace.inner_steps + inner.steps - steps_before >= max_inner:
+                    stop = "inner_limit"
+                elif inner.steps - steps_before >= max_inner_per_outer:
+                    stop = "inner_per_outer_limit"
+            if accepted_by or stop:
+                break
+            if not begun:
+                inner.begin(w_x, w_z, x, nu, c.r_x, c.r_z)
+                begun = True
+            before = inner.steps
+            inner.advance(stride)
+            if inner.steps == before:
+                accepted_by = "stalled"
+                break
+            x, nu = inner.pair()
+        steps = inner.steps - steps_before
+        trace.inner_steps += steps
+        trace.steps.append(steps)
+        trace.checks.append(checks)
+        trace.zeta.append(zeta)
+        trace.e.append(e_norm)
+        trace.p.append(p_norm)
+        trace.accepted_by.append(accepted_by or stop)
+        trace.dual_residual.append(float(pause_for(np.linalg.norm, h)))
+        trace.primal_residual.append(float(pause_for(np.linalg.norm, primal)))
+        trace.elapsed.append(now())
+        if accepted_by == "terminal":
+            trace.converged = True
+            trace.stopped_by = "converged"
+            break
+        if stop:
+            trace.stopped_by = stop
+            break
+        w_x = w_x - (theta / tau) * h
+        w_z = w_z - theta * primal
+        if now() >= time_limit:
+            trace.stopped_by = "time_limit"
+            break
+    else:
+        trace.stopped_by = "outer_limit"
+    trace.seconds = now()
+    trace.products = qp.products - start_products
+    trace.restarts = inner.restarts
+    trace.x, trace.nu, trace.zbar, trace.h = x, nu, zbar, h
+    trace.w_x, trace.w_z = w_x, w_z
+    return trace
