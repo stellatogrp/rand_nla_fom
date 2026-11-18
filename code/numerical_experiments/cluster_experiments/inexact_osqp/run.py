@@ -154,6 +154,8 @@ RUN_FIELDS = KEY_FIELDS + [
     "outer_ratio",
     "per_step_violations",
     "per_step_max_ratio",
+    "per_step_checked",
+    "residual_failures",
     "beta0",
     "total_bound",
     "total_ratio",

@@ -23,7 +23,8 @@ instances; ``converged`` counts them), with five checks per run:
 The last three need the untimed diagnostic replay of ``run.py``
 (``theory_checked`` counts the runs that had one; a run without one passes
 them vacuously), and ``replay_ok`` counts the replays that retraced their
-timed run.
+timed run.  ``residual_failures`` counts the diagnostic exact solves that
+could not be certified; their per-step checks are skipped, not passed.
 
 ``heuristics.csv``, one row per study, instance, and heuristic, comparing
 the heuristic's run with the best run of the sweep it chooses from (fewest
@@ -75,6 +76,7 @@ SUMMARY_FIELDS = [
     "work_ok",
     "theory_checked",
     "replay_ok",
+    "residual_failures",
     "rho",
     "tau",
     "sigma",
@@ -207,6 +209,13 @@ def summarize_study(rows: list[dict]) -> list[dict]:
                     math.isfinite(_float(r, "initial_distance")) for r in group
                 ),
                 replay_ok=sum(r.get("replay_identical") == "True" for r in group),
+                residual_failures=int(
+                    sum(
+                        _float(r, "residual_failures")
+                        for r in group
+                        if math.isfinite(_float(r, "residual_failures"))
+                    )
+                ),
                 rho=med("rho", group),
                 tau=med("tau", group),
                 sigma=med("sigma", group),
@@ -444,6 +453,12 @@ def main(argv: list[str] | None = None) -> None:
     if diverged:
         print(
             f"diagnostic replays differ from their timed runs in {len(diverged)} rows"
+        )
+    unavailable = sum(r["residual_failures"] for r in summary)
+    if unavailable:
+        print(
+            f"{unavailable} exact solves of the diagnostics could not be certified; "
+            "their per-step checks are unavailable (residual_failures)"
         )
 
 

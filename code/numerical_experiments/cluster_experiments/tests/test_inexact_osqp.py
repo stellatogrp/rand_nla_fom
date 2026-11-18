@@ -716,3 +716,96 @@ def test_failed_baselines_stay_visible_in_the_figures():
     assert any("No instance" in t for t in texts)
     assert any("1 of 1 converged" in t for t in texts)
     figures.style.plt.close(fig)
+
+
+def test_the_deadline_comes_before_the_terminal_test(small, monkeypatch):
+    """A terminal check that ends after the time limit is censored, as for OSQP."""
+    qp = small["qp"]
+    now = [0.0]
+
+    class Slow:
+        """An inner solver each of whose advances takes 2 s of the fake clock."""
+
+        steps = restarts = setup_products = 0
+
+        def begin(self, *arguments):
+            pass
+
+        def advance(self, stride):
+            now[0] += 2.0
+            self.steps += stride
+
+        def pair(self):
+            return np.zeros(qp.n), np.zeros(qp.mc)
+
+    real = drs.check
+    calls = [0]
+
+    def scripted(*arguments):
+        c = real(*arguments)
+        calls[0] += 1
+        if calls[0] == 1:
+            c.e = math.inf  # the first check accepts nothing
+        else:
+            c.zeta = 0.0  # every later check passes the terminal test
+        return c
+
+    monkeypatch.setattr(drs.time, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(solvers, "make", lambda *a, **k: Slow())
+    monkeypatch.setattr(drs, "check", scripted)
+    trace = drs.solve(qp, "gmres_schur", 1.0, 0.5, 1.6, 0.1, 1, 1e-8, time_limit=1.0)
+    assert calls[0] == 2
+    assert not trace.converged and trace.stopped_by == "time_limit"
+    # Within the budget the same terminal check is accepted.
+    now[0], calls[0] = 0.0, 0
+    trace = drs.solve(qp, "gmres_schur", 1.0, 0.5, 1.6, 0.1, 1, 1e-8, time_limit=3.0)
+    assert trace.converged and trace.seconds <= 3.0
+
+
+def test_diagnostic_exact_solves_are_certified_or_unavailable():
+    """On an ill-conditioned design a diagnostic is right or nan, never wrong."""
+    import scipy.sparse as sp
+
+    singular = np.logspace(0.0, 6.0, 100)
+    qp = LassoQP(sp.diags(singular).tocsr(), np.ones(100), 0.1, norm_D=1e6)
+    rho = tau = 1.0
+    rng = np.random.default_rng(6)
+    w_x, w_z = rng.standard_normal(qp.n), rng.standard_normal(qp.mc)
+    diagnostics = drs.Diagnostics(qp, rho, tau, None, None, exact=True)
+    value = diagnostics.residual(w_x, w_z)
+    P, A, q = qp.dense()
+    Q = P + tau * np.eye(qp.n) + rho * A.T @ A
+    x = np.linalg.solve(Q, tau * w_x - q + rho * A.T @ w_z)
+    Ax = A @ x
+    nu = rho * (Ax - w_z)
+    h = P @ x + q + A.T @ nu
+    primal = Ax - qp.project(Ax + nu / rho)
+    direct = math.sqrt((h @ h) / tau + rho * (primal @ primal))
+    if math.isnan(value):
+        assert diagnostics.failures == 1
+    else:
+        assert diagnostics.failures == 0
+        assert abs(value - direct) <= 1e-6 * max(direct, 1.0)
+
+
+def test_unavailable_residuals_are_never_counted_as_violations(small):
+    qp = small["qp"]
+    rho, tau, sigma, eps = 1.0, 0.5, 0.1, 1e-9
+    delta = heuristics.delta_for(rho, tau, eps, eps)
+    diagnostics = drs.Diagnostics(qp, rho, tau, small["x"], small["y"], exact=True)
+    trace = drs.solve(
+        qp, "gmres_schur", rho, tau, 1.6, sigma, 1, delta, diagnostics=diagnostics
+    )
+    alpha, c0 = solvers.constants(qp, "gmres_schur", rho, tau)
+    complete = checks.theory_checks(trace, sigma, 1.6, 1, delta, alpha, c0, True)
+    trace.residual[3] = math.nan
+    partial = checks.theory_checks(trace, sigma, 1.6, 1, delta, alpha, c0, True)
+    assert partial["residual_failures"] == 1
+    assert partial["per_step_checked"] == complete["per_step_checked"] - 1
+    assert partial["per_step_violations"] == complete["per_step_violations"] == 0
+    trace.residual[0] = math.nan  # without ||R(W_0)|| no total bound
+    assert math.isnan(
+        checks.theory_checks(trace, sigma, 1.6, 1, delta, alpha, c0, True)[
+            "total_ratio"
+        ]
+    )

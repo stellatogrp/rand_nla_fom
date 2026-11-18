@@ -21,7 +21,11 @@ on, against the reference fixed point ``W* = (x*, A x* - y*/rho)``:
   (``per_step_violations``, ``per_step_max_ratio``), and its total bound with
   ``D_{sigma,theta}`` (``total_bound``, ``total_ratio``).
 
-Violations are at most rounding error when the theory holds.
+Violations are at most rounding error when the theory holds.  An exact solve
+that the diagnostics could not certify (``Diagnostics.residual`` returns
+``nan``) leaves its step unchecked: ``per_step_checked`` counts the steps
+that were, ``residual_failures`` the others, and without ``||R(W_0)||`` the
+total bound is not evaluated.
 """
 
 from __future__ import annotations
@@ -95,6 +99,8 @@ def theory_checks(
         outer_ratio=k_delta / bound if bound and bound > 0 else nan,
         per_step_violations=nan,
         per_step_max_ratio=nan,
+        per_step_checked=0,
+        residual_failures=sum(1 for r in trace.residual if not math.isfinite(r)),
         beta0=nan,
         total_bound=nan,
         total_ratio=nan,
@@ -109,11 +115,17 @@ def theory_checks(
     ):
         return row
     inverse = math.log(1.0 / alpha)
-    violations, worst = 0, 0.0
+    violations, worst, checked = 0, 0.0, 0
     betas = []
     for k, steps in enumerate(trace.steps):
         if k >= len(residual):
             break
+        if not math.isfinite(residual[k]):
+            # An exact solve the diagnostics could not certify: this step is
+            # not checked (never compared against a bound built on nan).
+            betas.append(nan)
+            continue
+        checked += 1
         beta = (
             (1.0 + sigma) ** 2
             * c0
@@ -136,6 +148,7 @@ def theory_checks(
     row.update(
         per_step_violations=violations,
         per_step_max_ratio=worst,
+        per_step_checked=checked,
         beta0=betas[0],
         total_bound=total,
         total_ratio=sum(trace.steps) / total if total > 0 else nan,

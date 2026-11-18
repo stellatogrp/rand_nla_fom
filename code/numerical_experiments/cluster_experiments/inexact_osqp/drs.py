@@ -46,6 +46,11 @@ from .qp import LassoQP
 Array = np.ndarray
 nan = float("nan")
 EXACT_RTOL = 1e-13
+# A diagnostic exact solve is accepted when its recomputed residual is within
+# this fraction of the right-hand side (CG's own status is not trusted).
+EXACT_ACCEPT = 1e-12
+EXACT_ITERATIONS = 5_000
+EXACT_RETRY_ITERATIONS = 50_000
 
 
 @dataclass
@@ -133,6 +138,7 @@ class Diagnostics:
         else:
             self.w_star = None
         self.x_last = None
+        self.failures = 0
 
     def distance(self, w_x: Array, w_z: Array) -> float:
         if self.w_star is None:
@@ -142,7 +148,17 @@ class Diagnostics:
         return math.sqrt(self.tau * (dx @ dx) + self.rho * (dz @ dz))
 
     def residual(self, w_x: Array, w_z: Array) -> float:
-        """``||R(W)||_H = ||zeta||_H`` at the exact solution of the subproblem."""
+        """``||R(W)||_H = ||zeta||_H`` at the exact solution of the subproblem.
+
+        The subproblem is solved by conjugate gradients on the Schur
+        complement to ``EXACT_RTOL``, and the solution is accepted only if its
+        own residual, recomputed, is within ``EXACT_ACCEPT`` relative to the
+        right-hand side (CG's status is not trusted alone).  Otherwise one
+        retry from that point with ``EXACT_RETRY_ITERATIONS``; if it also
+        fails, the value is ``nan`` and ``failures`` counts it, so that the
+        checks built on it are reported unavailable instead of computed from
+        an inexact solve.
+        """
         if not self.exact:
             return nan
         qp, rho, tau = self.qp, self.rho, self.tau
@@ -153,8 +169,21 @@ class Diagnostics:
 
         operator = spla.LinearOperator((qp.n, qp.n), matvec=apply, dtype=float)
         rhs = tau * w_x - qp.q + rho * qp.At(w_z)
-        x0 = self.x_last if self.x_last is not None else np.zeros(qp.n)
-        x, _ = spla.cg(operator, rhs, x0=x0, rtol=EXACT_RTOL, atol=0.0, maxiter=5000)
+        scale = max(float(np.linalg.norm(rhs)), np.finfo(float).tiny)
+        x = self.x_last if self.x_last is not None else np.zeros(qp.n)
+        accurate = False
+        for iterations in (EXACT_ITERATIONS, EXACT_RETRY_ITERATIONS):
+            x, _ = spla.cg(
+                operator, rhs, x0=x, rtol=EXACT_RTOL, atol=0.0, maxiter=iterations
+            )
+            if np.linalg.norm(apply(x) - rhs) <= EXACT_ACCEPT * scale:
+                accurate = True
+                break
+        if not accurate:
+            qp.products = before
+            self.failures += 1
+            self.x_last = None
+            return nan
         self.x_last = x
         Ax = qp.A(x)
         nu = rho * (Ax - w_z)
@@ -220,8 +249,13 @@ def solve(
             checks += 1
             if checks == 1:
                 trace.e0.append(e_norm)
-            accepted_by = ""
-            if zeta <= delta:
+            accepted_by = stop = ""
+            if now() >= time_limit:
+                # The deadline comes first: a check that ends after it accepts
+                # nothing, not even the terminal test, as run_osqp checks the
+                # deadline before the certificate.
+                stop = "time_limit"
+            elif zeta <= delta:
                 accepted_by = "terminal"
             elif exact_tolerance is None:
                 if e_norm <= sigma * p_norm:
@@ -234,11 +268,8 @@ def solve(
                     )
                 if e_norm <= exact_tolerance * max(reference, 1.0):
                     accepted_by = "exact"
-            stop = ""
-            if not accepted_by:
-                if now() >= time_limit:
-                    stop = "time_limit"
-                elif trace.inner_steps + inner.steps - steps_before >= max_inner:
+            if not (accepted_by or stop):
+                if trace.inner_steps + inner.steps - steps_before >= max_inner:
                     stop = "inner_limit"
                 elif inner.steps - steps_before >= max_inner_per_outer:
                     stop = "inner_per_outer_limit"
