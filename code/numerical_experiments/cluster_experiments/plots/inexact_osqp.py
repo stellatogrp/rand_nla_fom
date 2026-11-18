@@ -43,7 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
-from inexact_osqp.run import read_tables
+from inexact_osqp.run import committed_histories, read_tables
 from plots import style
 
 nan = float("nan")
@@ -361,7 +361,7 @@ def sweeps_figure(directory: Path, seed: int | None) -> list[Path]:
     seeds = sorted({int(r["seed"]) for r in runs})
     seed = seeds[0] if seed is None else seed
     histories = defaultdict(list)
-    for row in read_tables(directory, "histories"):
+    for row in committed_histories(directory):
         if int(row["seed"]) == seed:
             histories[row["label"]].append(row)
     fig, axes = style.plt.subplots(2, 2, figsize=(style.TEXT_WIDTH, 4.6))

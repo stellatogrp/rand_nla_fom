@@ -1231,6 +1231,50 @@ def seed_paths(directory: Path, seed: int) -> dict[str, Path]:
     }
 
 
+def prune_histories(path: Path, done: set) -> int:
+    """Drop the history rows of runs that are not in ``runs.csv``; their count.
+
+    A run's history is appended before its ``runs.csv`` row, which commits
+    it, so an interruption between the two leaves an uncommitted history;
+    the run is redone on resume, and its old rows must go first (they would
+    otherwise join the new trajectory).  A row cut short by the interruption
+    is dropped too.  The file is rewritten atomically.
+    """
+    if not path.exists():
+        return 0
+    rows = _read(path)
+    kept = [
+        r
+        for r in rows
+        if None not in r.values()
+        and r.get("seed") not in (None, "")
+        and (int(r["seed"]), r["label"]) in done
+    ]
+    if len(kept) == len(rows):
+        return 0
+    temporary = path.with_suffix(f".{os.getpid()}.tmp")
+    with temporary.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=HISTORY_FIELDS, extrasaction="ignore"
+        )
+        writer.writeheader()
+        writer.writerows(kept)
+        handle.flush()
+        os.fsync(handle.fileno())
+    temporary.replace(path)
+    return len(rows) - len(kept)
+
+
+def committed_histories(directory: Path) -> list[dict]:
+    """The history rows of the runs in ``runs.csv`` (one trajectory per run)."""
+    committed = {(r["seed"], r["label"]) for r in read_tables(directory, "runs")}
+    return [
+        r
+        for r in read_tables(directory, "histories")
+        if (r.get("seed"), r.get("label")) in committed
+    ]
+
+
 def seed_settings(directory: Path, seed: int) -> Path:
     """The settings (and source hash) the tables of one instance were made with."""
     return directory / f"seed{seed}" / "settings.json"
@@ -1325,6 +1369,7 @@ def main(argv: list[str] | None = None) -> Path:
         if not own.exists():
             _write_json(own, settings)
         done = {(int(r["seed"]), r["label"]) for r in _read(paths["runs"])}
+        prune_histories(paths["histories"], done)
         stored = {int(r["seed"]): r for r in _read(paths["parameters"])}
         if seed in stored:
             pending_labels = {

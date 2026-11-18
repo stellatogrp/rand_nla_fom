@@ -1127,3 +1127,30 @@ def test_a_failed_kkt_test_never_ends_in_convergence(solver):
     assert certificate["dual_residual"] <= eps
     assert certificate["primal_residual"] <= eps
     assert trace.delta_final < delta
+
+
+def test_an_interrupted_write_leaves_one_trajectory_per_run(tmp_path):
+    """Killed after a history append, before its runs.csv row: resume cleanly."""
+    from collections import defaultdict
+
+    arguments = _tiny(tmp_path, "--groups", "exact", "sigma", "--sigmas", "0.1")
+    directory = runner.main(arguments)
+    runs_path = directory / "seed0" / "runs.csv"
+    lines = runs_path.read_text().splitlines(keepends=True)
+    removed = lines[-1].split(",")[5]  # the label of the last run
+    # The runs.csv row of the last run was never written, and the history
+    # file ends in a row cut short by the kill.
+    runs_path.write_text("".join(lines[:-1]))
+    with (directory / "seed0" / "histories.csv").open("a") as handle:
+        handle.write(f"tiny,random_normal,200,100,0,{removed},0,1.0")
+    runner.main(arguments)  # resume
+    histories = runner.read_tables(directory, "histories")
+    by_run = defaultdict(list)
+    for row in histories:
+        by_run[row["label"]].append(int(row["k"]))
+    runs = runner.read_tables(directory, "runs")
+    assert {r["label"] for r in runs} == set(by_run)
+    for label, ks in by_run.items():
+        assert ks == sorted(set(ks)), f"{label} has more than one trajectory"
+        assert ks[0] == 0
+    assert runner.committed_histories(directory) == histories
