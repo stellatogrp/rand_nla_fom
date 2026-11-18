@@ -336,6 +336,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--solver", choices=solvers.SOLVERS, default="gmres_schur")
     parser.add_argument("--rank", type=int, default=128, help="Nystrom sketch rank")
     parser.add_argument(
+        "--kkt-every",
+        type=int,
+        default=25,
+        help="cadence of the common KKT test for every method: every this "
+        "many accepted pairs (inexact OSQP, and at its terminal test) or OSQP "
+        "iterations (OSQP's own termination-check interval by default)",
+    )
+    parser.add_argument(
         "--restart",
         type=int,
         default=solvers.RESTART,
@@ -885,19 +893,27 @@ def osqp_options(args, config: dict) -> dict:
     on every row (``rho_is_vec = False``; OSQP otherwise multiplies ``rho`` by
     ``10^3`` on equality rows), no adaptation, no scaling.  The tests check
     its iterates against those updates.  ``osqp`` keeps OSQP's defaults
-    (adaptive ``rho``, Ruiz scaling, ``rho`` vector), except the tolerances,
-    the budget, and no polishing.
+    (adaptive ``rho``, Ruiz scaling, ``rho`` vector), except: no polishing;
+    its own termination test off (``check_termination = 0``), since the
+    common KKT test decides, every ``--kkt-every`` iterations
+    (``run_osqp``); and the adaptive-``rho`` interval fixed at that cadence
+    instead of OSQP's time-based default, which makes the iteration
+    reproducible and the same whether it runs in one call or in chunks of
+    ``--kkt-every`` iterations (tested).
     """
     options = dict(
         eps_abs=args.eps,
         eps_rel=0.0,
-        max_iter=args.max_outer,
+        max_iter=args.kkt_every,
+        check_termination=0,
         # Setup-inclusive, like every run (OSQP counts its setup against the
         # first solve's limit); run_osqp also enforces it itself.
         time_limit=args.time_limit,
         polishing=False,
         verbose=False,
     )
+    if config["osqp"] == "default":
+        options.update(adaptive_rho_interval=args.kkt_every)
     if config["osqp"] == "fixed":
         options.update(
             rho=config["rho"],
@@ -913,15 +929,15 @@ def osqp_options(args, config: dict) -> dict:
 def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
     """The OSQP package (direct QDLDL solve) on the same QP.
 
-    OSQP stops on infinity norms; the common certificate
-    (``checks.certificate``) is on Euclidean norms.  So OSQP starts at
-    ``eps_abs = eps`` and, while its solution misses the certificate, it
-    continues from its own iterate (warm start) with ``eps_abs`` divided by
-    ``max(10, 2 * miss)`` (``miss``: the factor by which the certificate was
-    missed), until it passes or the budget is spent.  Every round is
-    charged, with the two Euclidean residuals that decide whether to go on
-    (``LassoQP.kkt_residuals``, as an inexact run's checks are charged); the
-    reporting columns are computed after the clock stops.
+    The common KKT test (``LassoQP.kkt_residuals``) decides when OSQP has
+    converged, as for the inexact runs, at a cadence of ``--kkt-every``
+    iterations: OSQP runs in chunks of that many iterations, each call
+    continuing from its own iterate (warm start; the trajectory is that of
+    one uninterrupted call, tested), and the test after each chunk stops it
+    at its first pass, so it neither over-solves past the target by more
+    than the cadence nor stops on its own infinity-norm test before it.
+    Every chunk and every test is charged; the reporting columns are
+    computed after the clock stops.  ``osqp_rounds`` counts the chunks.
 
     The budget is the one of every run: ``--time-limit`` seconds from the
     start, setup included (an inexact run charges its inner solver's setup
@@ -1000,17 +1016,12 @@ def run_osqp(args, setup: Setup, config: dict, key: dict) -> tuple[dict, list]:
         if iterations >= args.max_outer:
             stopped_by = "outer_limit"
             break
-        if not status.startswith("solved"):
-            stopped_by = "tolerance_not_met"
-            break
-        eps_abs /= max(10.0, 2.0 * miss)
-        if eps_abs < 1e-16:
+        if "infeasible" in status:
             stopped_by = "tolerance_not_met"
             break
         model.update_settings(
-            eps_abs=eps_abs,
             time_limit=remaining,
-            max_iter=args.max_outer - iterations,
+            max_iter=min(args.kkt_every, args.max_outer - iterations),
         )
     else:
         stopped_by = "time_limit"  # the setup alone spent the budget
@@ -1115,6 +1126,7 @@ def run_one(args, setup: Setup, name: str, config: dict) -> tuple[dict, list]:
         # the paper's terminal test (drs.solve tightens delta until it does).
         gate_eps=args.eps,
         restart=args.restart,
+        kkt_every=args.kkt_every,
     )
     solve = (qp, args.solver, rho, tau, args.theta, sigma, stride, delta)
     # The timed run computes nothing for the diagnostics, so that its clock

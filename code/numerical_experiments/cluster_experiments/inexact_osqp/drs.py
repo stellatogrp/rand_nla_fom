@@ -240,13 +240,16 @@ def solve(
     diagnostics: Diagnostics | None = None,
     gate_eps: float | None = None,
     restart: int = solvers.RESTART,
+    kkt_every: int = 1,
 ) -> Trace:
     """Run inexact OSQP from ``W_0 = 0`` (see the module docstring).
 
     With ``gate_eps``, the common KKT test of every method (``kkt_test``,
     both residuals ``<= gate_eps``) decides convergence, evaluated at a
     cadence that does not depend on ``rho``, ``tau``, or ``delta``: at every
-    accepted pair and at every pass of the paper's terminal test.  The run
+    ``kkt_every``-th accepted pair (``run_osqp`` tests OSQP every
+    ``kkt_every`` iterations) and at every pass of the paper's terminal
+    test.  The run
     stops at its first pass (``accepted_by`` ``kkt``, or ``terminal`` if the
     terminal test passed too).  When the terminal test passes but the KKT
     test does not, ``delta`` drops to ``min(delta / max(10, 2 * miss),
@@ -263,6 +266,9 @@ def solve(
     n, mc = qp.n, qp.mc
     w_x, w_z = np.zeros(n), np.zeros(mc)
     x, nu = np.zeros(n), np.zeros(mc)
+    updates_done = 0
+    if kkt_every < 1:
+        raise ValueError("kkt_every must be a positive number of updates")
 
     def pause_for(function, *args):
         nonlocal paused
@@ -307,13 +313,18 @@ def solve(
                         )
                     exact_enough = e_norm <= exact_tolerance * max(reference, 1.0)
                     update = "exact" if exact_enough else ""
+                # The common test's cadence: every kkt_every-th accepted pair
+                # (as OSQP is tested every kkt_every iterations), and every
+                # pass of the paper's terminal test.
+                due = bool(update) and (updates_done + 1) % kkt_every == 0
                 if gate_eps is None:
                     accepted_by = "terminal" if terminal else update
-                elif terminal or update:
-                    # The common KKT test, at a fixed cadence independent of
-                    # rho, tau, and delta: every accepted pair and every pass of
-                    # the terminal test (on the clock, one product).  The run
-                    # stops at its first pass.
+                elif not (terminal or due):
+                    accepted_by = update
+                else:
+                    # The common KKT test, at its cadence, independent of rho,
+                    # tau, and delta (on the clock, one product).  The run stops
+                    # at its first pass.
                     dual_norm, primal_norm = kkt_test(qp, c, rho)
                     trace.kkt_tests += 1
                     miss = max(dual_norm, primal_norm) / gate_eps
@@ -371,6 +382,7 @@ def solve(
             break
         w_x = w_x - (theta / tau) * h
         w_z = w_z - theta * primal
+        updates_done += 1
         if now() >= time_limit:
             trace.stopped_by = "time_limit"
             break

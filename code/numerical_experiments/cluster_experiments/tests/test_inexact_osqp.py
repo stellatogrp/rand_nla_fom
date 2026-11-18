@@ -1421,3 +1421,100 @@ def test_convergence_is_the_first_pass_of_the_common_test():
     assert certificate["dual_residual"] <= eps
     assert certificate["primal_residual"] <= eps
     assert trace.kkt_tests >= 1
+
+
+def _review_qp():
+    """The review's OSQP case: a 100 x 50 Gaussian design, scaled down by 10."""
+    import scipy.sparse as sp
+
+    rng = np.random.default_rng(6)
+    D = rng.standard_normal((100, 50)) / 10.0
+    b = rng.standard_normal(100)
+    lam = 0.01 * np.abs(D.T @ b).max()
+    return LassoQP(sp.csr_matrix(D), b, lam)
+
+
+class _Bare:
+    def __init__(self, qp):
+        self.qp, self.reference = qp, {}
+
+
+def test_osqp_stops_at_its_first_common_pass_up_to_the_cadence():
+    qp = _review_qp()
+    eps, cadence = 1e-6, 5
+    config = dict(osqp="fixed", rho=0.1, tau=0.01, heuristic_seconds=0.0)
+    args = runner.build_parser().parse_args(
+        ["--eps", str(eps), "--kkt-every", str(cadence), "--time-limit", "60"]
+    )
+    options = runner.osqp_options(args, config)
+    # The first iteration at which the uninterrupted trajectory passes.
+    import osqp
+    import scipy.sparse as sp
+
+    P, q, A, lower, upper = qp.osqp_data()
+    model = osqp.OSQP()
+    model.setup(
+        P=sp.triu(P, format="csc"),
+        q=q,
+        A=A,
+        l=lower,
+        u=upper,
+        **dict(options, max_iter=1),
+    )
+    first = None
+    for iteration in range(1, 20_000):
+        result = model.solve(raise_error=False)
+        if max(qp.kkt_residuals(result.x, result.y)) <= eps:
+            first = iteration
+            break
+    assert first is not None
+    row, _ = runner.run_osqp(args, _Bare(qp), config, dict(label="osqp_fixed"))
+    assert row["converged"]
+    assert row["outer_iterations"] == math.ceil(first / cadence) * cadence
+
+
+def test_chunked_default_osqp_is_one_uninterrupted_call(small):
+    import osqp
+    import scipy.sparse as sp
+
+    qp = small["qp"]
+    args = runner.build_parser().parse_args([])
+    options = runner.osqp_options(args, dict(osqp="default"))
+    P, q, A, lower, upper = qp.osqp_data()
+
+    def iterate(chunks):
+        model = osqp.OSQP()
+        model.setup(
+            P=sp.triu(P, format="csc"),
+            q=q,
+            A=A,
+            l=lower,
+            u=upper,
+            **dict(options, max_iter=chunks[0]),
+        )
+        result = model.solve(raise_error=False)
+        for size in chunks[1:]:
+            model.update_settings(max_iter=size)
+            result = model.solve(raise_error=False)
+        return result.x
+
+    cadence = args.kkt_every
+    whole = iterate([8 * cadence])
+    assert np.array_equal(whole, iterate([cadence] * 8))
+
+
+def test_inexact_runs_stop_within_the_cadence_of_their_first_pass(small):
+    qp = small["qp"]
+    rho, tau, eps = 1.0, 0.5, 1e-8
+    delta = heuristics.delta_for(rho, tau, eps, eps)
+
+    def solve(every):
+        return drs.solve(
+            qp, "cg_schur", rho, tau, 1.6, 0.1, 1, delta, gate_eps=eps, kkt_every=every
+        )
+
+    every_pair, cadence = solve(1), solve(5)
+    assert every_pair.converged and cadence.converged
+    first = len(every_pair.steps)
+    assert first <= len(cadence.steps) < first + 5
+    assert cadence.kkt_tests < every_pair.kkt_tests
