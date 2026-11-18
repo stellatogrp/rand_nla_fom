@@ -354,6 +354,10 @@ def solve(
             break
     else:
         trace.stopped_by = "outer_limit"
+    if diagnostics is not None:
+        # The distance of the final state too, so that dist[k + 1] exists for
+        # every update, also the last one of a run stopped right after it.
+        trace.dist.append(pause_for(diagnostics.distance, w_x, w_z))
     trace.seconds = now()
     trace.products = qp.products - start_products
     trace.restarts = inner.restarts

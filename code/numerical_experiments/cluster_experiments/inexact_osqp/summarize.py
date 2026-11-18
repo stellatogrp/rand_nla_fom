@@ -171,14 +171,18 @@ def checks(row: dict) -> dict:
     else:
         decrease = _float(row, "decrease_violation")
         ratio = _float(row, "ratio_violation")
+        eligible = _float(row, "decrease_eligible")
+        checked = _float(row, "decrease_checked")
         if (math.isfinite(decrease) and decrease > TOLERANCE) or (
             math.isfinite(ratio) and ratio > TOLERANCE
         ):
-            decrease_state = "failed"
-        elif math.isfinite(decrease):
-            decrease_state = "passed"
+            decrease_state = "failed"  # an observed violation
+        elif eligible == 0:
+            decrease_state = "not_applicable"  # no update to check
+        elif math.isfinite(decrease) and checked == eligible:
+            decrease_state = "passed"  # every accepted update checked
         else:
-            decrease_state = "unavailable"
+            decrease_state = "unavailable"  # some update could not be checked
         outer = _float(row, "outer_ratio")
         outer_state = (
             "unavailable"

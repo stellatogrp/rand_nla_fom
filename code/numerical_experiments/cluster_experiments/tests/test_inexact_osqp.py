@@ -1201,6 +1201,8 @@ def test_diverged_replays_are_reported_unavailable_not_passed(capsys, tmp_path):
             primal_residual="1e-9",
             replay_identical=replay,
             decrease_violation=decrease,
+            decrease_eligible="5",
+            decrease_checked="5" if decrease != "nan" else "0",
             ratio_violation="0",
             outer_ratio="0.5" if decrease != "nan" else "nan",
             per_step_violations="0" if decrease != "nan" else "nan",
@@ -1241,6 +1243,8 @@ def test_partial_per_step_coverage_is_not_a_pass():
         primal_residual="1e-9",
         replay_identical="True",
         decrease_violation="0",
+        decrease_eligible="5",
+        decrease_checked="5",
         ratio_violation="0",
         outer_ratio="0.5",
         outer_iterations="100",
@@ -1259,3 +1263,54 @@ def test_partial_per_step_coverage_is_not_a_pass():
     full = dict(base, per_step_checked="100", residual_failures="0")
     (summary,) = summarize.summarize_study([full])
     assert summary["work_passed"] == 1 and summary["theory_unavailable"] == 0
+
+
+def test_the_last_update_of_a_run_cut_by_the_outer_limit_is_checked(small):
+    """max_outer = 1: one accepted update, and it is checked (not vacuous)."""
+    args = runner.build_parser().parse_args(["--max-outer", "1", "--eps", "1e-8"])
+    config = dict(
+        label="sigma0.1",
+        group="sigma",
+        rho=1.0,
+        tau=0.5,
+        sigma=0.1,
+        stride=1,
+        heuristic_seconds=0.0,
+    )
+    row, _ = runner.run_one(args, _Setup(small), "t", config)
+    assert row["stopped_by"] == "outer_limit"
+    assert row["decrease_eligible"] == 1 and row["decrease_checked"] == 1
+    assert math.isfinite(row["decrease_violation"])
+    from inexact_osqp import summarize
+
+    text = {k: str(v) for k, v in row.items()}
+    assert summarize.checks(text)["decrease"] == "passed"
+
+
+def test_updates_outside_the_theorem_are_never_a_pass():
+    """A stalled update with s beyond the theorem's range: not checked, not passed."""
+    from inexact_osqp import summarize
+
+    trace = drs.Trace(
+        accepted_by=["stalled", "terminal"],
+        e=[1.0, 0.0],
+        p=[1.0, 1.0],
+        zeta=[1.0, 0.0],
+        steps=[1, 0],
+        dist=[1.0, 100.0, 100.0],  # the distance grows: the theorem does not apply
+    )
+    result = checks.theory_checks(trace, 0.1, 1.6, 1, 1e-8, 0.5, 1.0, True)
+    assert result["decrease_eligible"] == 1 and result["decrease_outside"] == 1
+    assert result["decrease_checked"] == 0 and math.isnan(result["decrease_violation"])
+    row = dict(
+        group="sigma",
+        converged="True",
+        eps="1e-8",
+        dual_residual="0",
+        primal_residual="0",
+        replay_identical="True",
+        contraction="none",
+        exact_tolerance="",
+        **{k: str(v) for k, v in result.items()},
+    )
+    assert summarize.checks(row)["decrease"] == "unavailable"

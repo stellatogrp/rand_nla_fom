@@ -166,6 +166,9 @@ RUN_FIELDS = KEY_FIELDS + [
     # The theory (checks.theory_checks).
     "initial_distance",
     "decrease_violation",
+    "decrease_eligible",
+    "decrease_checked",
+    "decrease_outside",
     "ratio_violation",
     "k_delta",
     "outer_bound",
@@ -1043,7 +1046,15 @@ def attach(trace: drs.Trace, replay: drs.Trace | None) -> drs.Trace:
     observed = dataclasses.replace(trace, dist=[], residual=[])
     if replay is not None:
         count = len(trace.steps)
-        observed.dist = list(replay.dist[:count])
+        # The state after the last iteration too, when that iteration is the
+        # timed run's (not one a budget cut short and the replay completed).
+        last = count - 1
+        whole = (
+            count > 0
+            and replay.steps[last] == trace.steps[last]
+            and replay.accepted_by[last] == trace.accepted_by[last]
+        )
+        observed.dist = list(replay.dist[: count + 1 if whole else count])
         observed.residual = list(replay.residual[:count])
     return observed
 

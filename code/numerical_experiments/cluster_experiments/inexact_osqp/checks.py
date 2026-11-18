@@ -7,7 +7,10 @@ on, against the reference fixed point ``W* = (x*, A x* - y*/rho)``:
   ``||W_{k+1} - W*||_H^2 <= ||W_k - W*||_H^2 - c_{s,theta} ||zeta_k||_H^2``,
   with ``s = sigma`` for an update accepted by the relative test and the
   achieved ratio ``||e_k||_H / ||e_k - zeta_k||_H`` otherwise
-  (``decrease_violation``: the largest excess relative to ``||W_0 - W*||_H^2``);
+  (``decrease_violation``: the largest excess relative to ``||W_0 - W*||_H^2``;
+  ``decrease_eligible`` accepted updates, ``decrease_checked`` of them with
+  both distances, ``decrease_outside`` with ``s`` beyond the theorem's range,
+  which are not checked; a pass needs every eligible update checked);
 * the update bound of Lemma ``lem:exact-inexact-graph-pair-inequalities``,
   ``(1 - s) ||e - zeta||_H <= ||zeta||_H <= (1 + s) ||e - zeta||_H``
   (``ratio_violation``, relative to ``||e - zeta||_H``);
@@ -59,31 +62,46 @@ def theory_checks(
     relative: bool,
 ) -> dict:
     updates = [k for k, how in enumerate(trace.accepted_by) if how in ACCEPTING]
-    accepted = [k for k in updates if k + 1 < len(trace.dist)]
     dist = trace.dist
-    have_dist = bool(dist) and not math.isnan(dist[0])
-    decrease = ratio = 0.0
+    have_dist = bool(dist) and math.isfinite(dist[0])
+    limit = H.sigma_limit(theta)
+    # The decrease is checked update by update; every accepted update is
+    # eligible, and a pass needs all of them checked (summarize): an update
+    # without the distance after it, or outside the theorem's range of s
+    # (decrease_outside), leaves the check incomplete, never passed.
+    decrease, ratio = nan, 0.0
+    checked = outside = 0
     largest = 0.0
-    for k in accepted:
+    for k in updates:
         how = trace.accepted_by[k]
         if how == "relative":
             s = sigma
         else:
             s = trace.e[k] / trace.p[k] if trace.p[k] > 0.0 else 0.0
         largest = max(largest, s)
-        if trace.p[k] > 0.0:
+        if trace.p[k] > 0.0 and s < 1.0:
             ratio = max(
                 ratio,
                 ((1.0 - s) * trace.p[k] - trace.zeta[k]) / trace.p[k],
                 (trace.zeta[k] - (1.0 + s) * trace.p[k]) / trace.p[k],
             )
-        if have_dist and s < H.sigma_limit(theta):
-            gap = (
-                dist[k + 1] ** 2
-                - dist[k] ** 2
-                + H.c_relaxed(s, theta) * trace.zeta[k] ** 2
-            )
-            decrease = max(decrease, gap / dist[0] ** 2)
+        if s >= limit:
+            outside += 1
+            continue
+        if not (
+            have_dist
+            and k + 1 < len(dist)
+            and math.isfinite(dist[k])
+            and math.isfinite(dist[k + 1])
+        ):
+            continue
+        gap = (
+            dist[k + 1] ** 2 - dist[k] ** 2 + H.c_relaxed(s, theta) * trace.zeta[k] ** 2
+        )
+        decrease = (
+            gap / dist[0] ** 2 if checked == 0 else max(decrease, gap / dist[0] ** 2)
+        )
+        checked += 1
     k_delta = len(updates)
     dist0 = dist[0] if have_dist else nan
     use = sigma if relative else largest
@@ -92,7 +110,10 @@ def theory_checks(
         bound = math.floor(dist0**2 / (H.c_relaxed(use, theta) * delta**2))
     row = dict(
         initial_distance=dist0,
-        decrease_violation=decrease if have_dist else nan,
+        decrease_violation=decrease,
+        decrease_eligible=len(updates),
+        decrease_checked=checked,
+        decrease_outside=outside,
         ratio_violation=ratio,
         k_delta=k_delta,
         outer_bound=bound,
