@@ -621,8 +621,17 @@ def test_heuristic_seconds_charge_every_heuristic_parameter():
     assert math.isclose(cost["rho_tau_pilot"], 1.0 + 2.0 + 0.02)
     assert math.isclose(cost["sigma_star"], pair + 0.001)
     assert math.isclose(cost["stride_star"], pair + 3.0)
-    assert math.isclose(cost["all_oracle"], 1.0 + 0.05 + 3.0)
-    assert math.isclose(cost["all_pilot"], 1.0 + 2.0 + 0.06 + 4.0)
+    # The joint paths: ||D||, the first search (which picks the calibration
+    # pair), the calibration there, and the alternation's own searches.
+    assert math.isclose(cost["all_oracle"], 1.0 + 0.01 + 3.0 + 0.05)
+    assert math.isclose(cost["all_pilot"], 1.0 + 2.0 + 0.02 + 4.0 + 0.06)
+    # Every row that uses a heuristic's output is charged at least the
+    # norm estimate and a search; nothing that uses none is charged.
+    for label, seconds in cost.items():
+        if label.startswith(("grid", "osqp")) and label != "osqp_fixed":
+            assert seconds == 0.0
+        else:
+            assert seconds >= 1.0 + 0.01
 
 
 def test_setup_counts_against_the_same_budget_for_every_method(small, monkeypatch):
@@ -779,6 +788,37 @@ def test_the_deadline_comes_before_the_terminal_test(small, monkeypatch):
     # Within the budget the same terminal check is accepted.
     now[0], calls[0] = 0.0, 0
     trace = drs.solve(qp, "gmres_schur", 1.0, 0.5, 1.6, 0.1, 1, 1e-8, time_limit=3.0)
+    assert trace.converged and trace.seconds <= 3.0
+
+
+def test_a_kkt_test_that_crosses_the_deadline_is_censored(small, monkeypatch):
+    """The common KKT test is on the clock: a pass that ends late is censored."""
+    import copy
+
+    qp = copy.copy(small["qp"])
+    now = [0.0]
+    real = drs.check
+
+    def terminal(*arguments):
+        c = real(*arguments)
+        c.zeta = 0.0  # the paper's terminal test passes at once
+        return c
+
+    def slow_kkt(x, y):
+        now[0] += 2.0  # the KKT test takes 2 s of the fake clock, and passes
+        return 0.0, 0.0
+
+    monkeypatch.setattr(drs.time, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(drs, "check", terminal)
+    qp.kkt_residuals = slow_kkt
+    trace = drs.solve(
+        qp, "gmres_schur", 1.0, 0.5, 1.6, 0.1, 1, 1e-8, time_limit=1.0, gate_eps=1e-8
+    )
+    assert not trace.converged and trace.stopped_by == "time_limit"
+    now[0] = 0.0
+    trace = drs.solve(
+        qp, "gmres_schur", 1.0, 0.5, 1.6, 0.1, 1, 1e-8, time_limit=3.0, gate_eps=1e-8
+    )
     assert trace.converged and trace.seconds <= 3.0
 
 

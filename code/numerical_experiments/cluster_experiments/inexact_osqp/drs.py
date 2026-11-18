@@ -288,6 +288,10 @@ def solve(
                     trace.tightenings += 1
                     if delta < MIN_DELTA:
                         stop = "tolerance_not_met"
+                if now() >= time_limit:
+                    # The KKT test is on the clock too: a pass that ends after
+                    # the deadline is censored, as in run_osqp.
+                    stop = "time_limit"
             if stop:
                 pass
             elif zeta <= delta:

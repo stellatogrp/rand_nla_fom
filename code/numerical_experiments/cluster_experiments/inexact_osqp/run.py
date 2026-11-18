@@ -663,8 +663,7 @@ def configurations(args, p: dict) -> list[dict]:
     rho, tau = float(p["oracle_rho"]), float(p["oracle_tau"])
     norm = float(p["smoothness_seconds"])
     pair = norm + float(p["search_seconds"])
-    pilot_run = norm + float(p["pilot_seconds"])
-    pilot = pilot_run + float(p["pilot_search_seconds"])
+    pilot = norm + float(p["pilot_seconds"]) + float(p["pilot_search_seconds"])
     base = dict(rho=rho, tau=tau, sigma=sigma_g, stride=1, heuristic_seconds=pair)
     configs = []
     if "exact" in args.groups:
@@ -732,10 +731,12 @@ def configurations(args, p: dict) -> list[dict]:
                 )
             )
     if "all" in args.groups and constants:
+        # The joint path calibrates at the pair of the first search (oracle or
+        # pilot), so that search is a prerequisite and is charged, besides the
+        # searches of the alternation itself (all_<tag>_seconds).
         for tag, start, calibration in (
-            ("oracle", norm, float(p["calibration_seconds"])),
-            # The joint pilot path runs its own searches (in all_pilot_seconds).
-            ("pilot", pilot_run, float(p["pilot_calibration_seconds"])),
+            ("oracle", pair, float(p["calibration_seconds"])),
+            ("pilot", pilot, float(p["pilot_calibration_seconds"])),
         ):
             configs.append(
                 dict(
