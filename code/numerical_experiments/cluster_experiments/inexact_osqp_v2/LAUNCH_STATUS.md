@@ -178,3 +178,23 @@ not rerun. The other 54 tasks wait for the pilot's `stats` and the user's
 agreement (`README.md` has the command, with
 `--array 1-9,11-19,21-29,31-39,41-49,51-59%8`: it leaves out the pilot's
 tasks, which a resubmission on another node would refuse to resume).
+
+## 2026-11-18: pilot complete
+
+All six tasks ran from 13:48 (much earlier than the test-only estimate) and
+completed with exit 0; the last one at 17:13 (`watch`: `COMPLETED=6`).
+`slurm_agent.py stats`, one core each at 99% CPU efficiency:
+
+| Task | Study | Node | Elapsed | Reported memory | Suggested `--time` | `v1` suggestion |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | `full_gmres_schur` | `della-r3c4n4` | 2:29:53 | 1.4 GB | 3:45 | 3:40 |
+| 10 | `full_gmres_kkt` | `della-r3c4n4` | TODO | TODO | TODO | 4:40 |
+| 20 | `full_cg_schur` | `della-r3c3n1` | 2:20:07 | 179 MB | 3:35 | 3:25 |
+| 30 | `full_nystrom_schur` | `della-r3c3n1` | 0:25:50 | 1.3 GB | 0:40 | 0:25 |
+| 40 | `full_gmres_schur_theta1` | `della-r3c2n16` | TODO | TODO | TODO | 2:15 |
+| 50 | `small_gmres_schur` | `della-r3c2n16` | 0:46:52 | 670 MB | 1:15 | 0:50 |
+
+The `stats` of tasks 10 and 40 are missing: the ssh session to `della-gpu`
+closed before they were read (the helper does not retry). Both completed
+(the watch counted six); task 10 or 40 was the last, at about 3 h 25 min.
+Nothing of the results is synced yet.
