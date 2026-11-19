@@ -188,13 +188,51 @@ completed with exit 0; the last one at 17:13 (`watch`: `COMPLETED=6`).
 | Task | Study | Node | Elapsed | Reported memory | Suggested `--time` | `v1` suggestion |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0 | `full_gmres_schur` | `della-r3c4n4` | 2:29:53 | 1.4 GB | 3:45 | 3:40 |
-| 10 | `full_gmres_kkt` | `della-r3c4n4` | TODO | TODO | TODO | 4:40 |
+| 10 | `full_gmres_kkt` | `della-r3c4n4` | 3:29:01 | 1.8 GB | 5:15 | 4:40 |
 | 20 | `full_cg_schur` | `della-r3c3n1` | 2:20:07 | 179 MB | 3:35 | 3:25 |
 | 30 | `full_nystrom_schur` | `della-r3c3n1` | 0:25:50 | 1.3 GB | 0:40 | 0:25 |
-| 40 | `full_gmres_schur_theta1` | `della-r3c2n16` | TODO | TODO | TODO | 2:15 |
+| 40 | `full_gmres_schur_theta1` | `della-r3c2n16` | 2:34:41 | 1.2 GB | 3:55 | 2:15 |
 | 50 | `small_gmres_schur` | `della-r3c2n16` | 0:46:52 | 670 MB | 1:15 | 0:50 |
 
-The `stats` of tasks 10 and 40 are missing: the ssh session to `della-gpu`
-closed before they were read (the helper does not retry). Both completed
-(the watch counted six); task 10 or 40 was the last, at about 3 h 25 min.
-Nothing of the results is synced yet.
+The `stats` of tasks 10 and 40 were read on 2026-11-19, after the user
+reopened the ssh session (it had closed before they could be read).
+
+## 2026-11-19: pilot results checked; the other 54 tasks submitted
+
+`sync down --config slurm/inexact_osqp_v2_results.env` brought the pilot's
+tables to `results/inexact_osqp_v2/`; `inexact_osqp.summarize` reads them
+without a warning. Every near-exact, heuristic, sweep, and joint run of the
+six studies converged with the common certificate. What did not converge:
+
+- the three OSQP rows of `full_gmres_schur`: `setup_failed` after about
+  19 s, OSQP's factorization of the full-size problem (expected; error
+  code 4);
+- grid pairs at the shared budget: on the full-size studies 8 to 12 of the
+  25 pairs (the slow corner, `rho = 0.01` with large `tau` and `(0.1, 100)`,
+  and now the `rho = 100` row) stop at the 600 s time limit, where the
+  workstation pilot of `v1` saw 3 stop at 50,000 outer iterations: Della's
+  nodes are slower, and the budget is the same for every method; on
+  `small_gmres_schur` the same 3 pairs as on the workstation stop at 50,000
+  outer iterations.
+
+The comparisons match the local ones: the `(rho, tau)` heuristic ranks first
+among the converged grid pairs for the Schur solvers (GMRES at `theta = 1.6`,
+CG, and the small study) and second at `theta = 1`, and is 1.8 times the
+best pair for GMRES on the KKT system (rank 3 of 13); all heuristics jointly
+take 0.24 to 0.29 times the near-exact time (0.34 to 0.64 with the
+selection charged).
+
+The user then asked for the rest. The largest suggested time is 5:15 and
+the largest reported memory 1.8 GB, so the 54 tasks keep 8 hours, 4 GB, and
+one core. A dry-run of `sync up` listed only `LAUNCH_STATUS.md` and
+`README.md`, so Della runs the same code as the pilot (commit `070bee0`);
+nothing was uploaded. `sbatch --test-only` passed (estimated start
+2026-11-26 23:41; the pilot's estimate was a day and a half and it started
+within minutes).
+
+| Job | What | Array | Memory, time | QoS (assigned) |
+| --- | --- | --- | --- | --- |
+| 17932642 | the other 54 tasks | `1-9,11-19,21-29,31-39,41-49,51-59%8` | 4 GB, 8:00 | `short` |
+
+Next: `watch 17932642`; when it completes, `stats` of a few tasks, `sync
+down`, `inexact_osqp.summarize`, and `plots.inexact_osqp`.
