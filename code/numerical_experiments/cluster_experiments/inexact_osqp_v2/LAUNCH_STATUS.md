@@ -236,3 +236,58 @@ within minutes).
 
 Next: `watch 17932642`; when it completes, `stats` of a few tasks, `sync
 down`, `inexact_osqp.summarize`, and `plots.inexact_osqp`.
+
+## 2026-11-20: campaign complete
+
+The monitor followed job 17932642 through `della-gpu`, then `della` (the
+user's choice when the first session dropped); both sessions timed out once
+and were reopened by the user. Accounting shows all 54 tasks `COMPLETED`;
+`stats` of one task per study (19, 29, 39, 49, 59): 3:17:52, 1:52:20,
+0:27:45, 2:33:06, and 0:53:25 of 8 hours, at most 1.8 GB, 99% CPU
+efficiency each. `sync down` brought all 60 seeds to `results/inexact_osqp_v2/`
+(10 per study); `inexact_osqp.summarize` and `plots.inexact_osqp` ran without
+a warning.
+
+Convergence (10 seeds per study):
+
+- every near-exact, heuristic, sweep, and joint run converged with the
+  common certificate on every seed of every study;
+- OSQP on the full-size design: `setup_failed` on all 10 seeds (expected);
+- OSQP on `small_gmres_schur`: `osqp_fixed` converged on 10 of 10 (100
+  iterations; setup 360 to 420 s on Della); `osqp` and `osqp_untouched` on 4
+  of 10. The other 6 stopped at the 600 s budget: on Della the factorization
+  takes 170 to 210 s, each `rho` update refactors (by the times, at about
+  the same cost), and these seeds needed two updates (the 4 that converged
+  needed one, 480 to 540 s). A refactorization cannot be interrupted, so the
+  censored runs ended 1 to 116 s past the budget (601 to 716 s); they are
+  censored, with no ratio;
+- grid pairs: 220 of 250 converged on the small design; 139 to 167 of 250 on
+  the full-size ones (the slow corner and the `rho = 100` row at the time
+  limit, as in the pilot).
+
+Medians over the 10 seeds (`heuristics.csv`; time with the parameter
+selection charged in the last column):
+
+| Study | `(rho, tau)` heuristic (pilot distance) vs best grid pair: inner, time, with selection (rank 1) | All heuristics (pilot distance) vs near-exact: time, with selection |
+| --- | --- | --- |
+| `full_gmres_schur` | 0.92, 0.93, 1.69 (10 of 10) | 0.27, 0.64 |
+| `full_cg_schur` | 1.05, 1.11, 1.96 (3 of 10; median rank 2) | 0.26, 0.64 |
+| `full_gmres_kkt` | 1.61, 1.63, 2.17 (0 of 10; median rank 3) | 0.27, 0.39 |
+| `full_gmres_schur_theta1` | 1.08, 1.07, 1.93 (0 of 10; median rank 2) | 0.26, 0.57 |
+| `small_gmres_schur` | 0.91, 0.91, 1.45 (9 of 10) | 0.27, 0.62 |
+
+The rank correlation between the predicted work and the measured inner work
+over the converged grid pairs has median 0.63 to 0.76 per study. `sigma*` is
+within 1.01 to 1.33 times the best `sigma` of the sweep in inner work; `s*`
+takes 0.91 to 1.03 times the fastest stride's time, except for GMRES on the
+KKT system (1.46), and 1.31 to 1.63 times with its calibration charged. Against OSQP on the small design, all heuristics
+(pilot distance) take a median 0.0014 times `osqp`'s time (0.0035 with the
+selection), over the 4 seeds where `osqp` converged, and 0.0017 times
+`osqp_fixed`'s (0.0042), over all 10. Nystrom-PCG runs only its sweeps
+(no verified constants).
+
+The overview figure said "No instance where the near-exact solve converged"
+for the Nystrom study, whose near-exact runs all converged: its panel is
+empty because none of the compared rows runs there. The message now names
+the cause (tested), and the ratio axes are labeled 0.2, 0.5, 1, 2, ... as
+in `plots/sdp.py` (the powers of ten overlapped).

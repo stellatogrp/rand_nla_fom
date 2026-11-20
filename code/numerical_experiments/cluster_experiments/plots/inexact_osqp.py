@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 from inexact_osqp.run import committed_histories, read_tables
 from plots import style
@@ -293,11 +294,22 @@ def _ratio_panel(ax, runs: list[dict], title: str) -> None:
             color=style.INK,
         )
     if not any(result.ratios.values()):
+        # Say why the panel is empty: no compared row ran in this study (a
+        # solver without verified constants runs only its sweeps), no
+        # baseline converged, or no compared row converged where it did.
+        if not shown:
+            why = (
+                "None of the compared rows runs in this study\n(see its sweeps figure)"
+            )
+        elif not result.baseline:
+            why = "No instance where the near-exact solve converged"
+        else:
+            why = "No compared row converged where the near-exact solve did"
         ax.set_xlim(0.1, 10.0)
         ax.text(
             0.5,
             0.5,
-            "No instance where the near-exact solve converged",
+            why,
             transform=ax.transAxes,
             ha="center",
             va="center",
@@ -306,6 +318,11 @@ def _ratio_panel(ax, runs: list[dict], title: str) -> None:
         )
     ax.axvline(1.0, color=style.MUTED, linewidth=0.8, linestyle="--")
     ax.set_xscale("log")
+    # Ratios read better as plain numbers at 1, 2, 5, 10, ... (as in
+    # plots/sdp.py) than as crowded powers of ten.
+    ax.xaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+    ax.xaxis.set_minor_formatter(NullFormatter())
     ax.set_yticks(range(len(shown)))
     ax.set_yticklabels([name for _, name in reversed(shown)], fontsize=6.5)
     mixed = (

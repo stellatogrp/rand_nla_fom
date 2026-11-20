@@ -765,6 +765,20 @@ def test_failed_baselines_stay_visible_in_the_figures():
     assert any("No instance" in t for t in texts)
     assert any("1 of 1 converged" in t for t in texts)
     figures.style.plt.close(fig)
+    # A study with a converged baseline but none of the compared rows (a
+    # solver without verified constants runs only its sweeps) says so, not
+    # that the baseline failed.
+    sweeps_only = [
+        run(0, "exact", "exact", True, 10.0),
+        run(0, "sigma0.1", "sigma", True, 3.0),
+        run(0, "stride1", "stride", True, 3.0),
+    ]
+    fig, ax = figures.style.plt.subplots()
+    figures._ratio_panel(ax, sweeps_only, "t")
+    texts = [t.get_text() for t in ax.texts]
+    assert any("None of the compared rows" in t for t in texts)
+    assert not any("No instance" in t for t in texts)
+    figures.style.plt.close(fig)
 
 
 def test_the_deadline_comes_before_the_terminal_test(small, monkeypatch):
