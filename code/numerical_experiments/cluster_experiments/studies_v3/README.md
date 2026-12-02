@@ -44,4 +44,5 @@ python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync down --config slurm/s
 uv run python -m studies.campaign status studies_v3
 ```
 
-Launch record: `LAUNCH_STATUS.md`.
+Status: complete on 2026-11-13, all 435 runs; the block-size comparison is
+in `LAUNCH_STATUS.md`. Launch record: `LAUNCH_STATUS.md`.

@@ -1666,6 +1666,39 @@ To retain the graph warm start, test the previously accepted $(\tilde x,\nu)$ be
 Since $Q\tilde x^0-c_k=r_x^0+\rho A^\top r_z^0$, the bound gives $C_0=4(1+\frac{\rho}{\tau}\norm{A}_2^2)$ and $\alpha=\alpha_{\rm S}$ in \Cref{assumption:inner-work-contraction} when $\kappa>1$.
 Thus the same total-work argument applies.
 
+\paragraph{Selecting $\rho$ and $\tau$ for total GMRES work.}
+Fix admissible $\sigma$ and $\theta$ and a stride $s$.
+Let $\mathcal S^\star$ be the set of primal-dual solutions $(x^\star,y^\star)$ of \Cref{eq:osqp-qp-problem}.
+The corresponding fixed points of the reordered DRS map are $W^\star=(x^\star,Ax^\star-\rho^{-1}y^\star)$, so the squared initial distance is
+\begin{align}
+    d_H^2(\rho,\tau)
+    &:=\dist_H(W_0,\fix T_\theta)^2\notag\\
+    &=\inf_{(x^\star,y^\star)\in\mathcal S^\star}
+    \left\{\tau\norm{w_{x,0}-x^\star}^2
+    +\rho\norm{w_{z,0}-Ax^\star+\rho^{-1}y^\star}^2\right\}.
+\end{align}
+Combining \Cref{thm:deterministic-inner-work,prop:relaxed-inexact-ppm} gives the leading term of the total GMRES work bound
+\begin{align}
+    \mathcal W(\rho,\tau)
+    :=\frac{d_H^2(\rho,\tau)}{c_{\sigma,\theta}\delta^2}
+    \left(s+\frac{\log\bigl((1+\sigma)^2C_0G_{\sigma,\theta}^2/\sigma^2\bigr)}
+                     {\log(1/\alpha)}\right),
+    \label{eq:osqp-parameter-work-objective}
+\end{align}
+with additional initialization and $O(\log(1/\delta))$ terms for each fixed parameter pair.
+For the large KKT system, use $C_0=1$ and $\alpha=1-\Lambda^{-2}$ from \Cref{eq:osqp-gmres-contraction}.
+For unrestarted GMRES on the Schur system, use $C_0=4(1+\rho\norm{A}_2^2/\tau)$ and $\alpha=\alpha_{\mathrm S}$, with
+\begin{align}
+    \kappa=\frac{\tau+\lambda_{\max}(P+\rho A^\top A)}
+                  {\tau+\lambda_{\min}(P+\rho A^\top A)}.
+\end{align}
+When $\kappa=1$, use the one-step solve bound instead.
+
+To optimize the leading work bound, minimize \Cref{eq:osqp-parameter-work-objective}, for example by a two-dimensional search in $(\log\rho,\log\tau)$ using estimates of the initial distance.
+Increasing $\tau$ improves both inner convergence bounds but can increase $d_H^2$, while changing $\rho$ affects both the inner solve and the dual component of this distance.
+Consequently, minimizing the inner contraction factor alone need not minimize the total-work bound; the choice depends on the problem and initialization.
+The accuracy criterion must also be consistent across parameter choices: to guarantee fixed tolerances $\norm{h}\leq\varepsilon_h$ and $\norm{A\tilde x-\bar z}\leq\varepsilon_p$, use $\delta=\min\{\varepsilon_h/\sqrt{\tau},\sqrt{\rho}\,\varepsilon_p\}$ in \Cref{eq:osqp-parameter-work-objective}.
+
 \subsection{Inexact Davis--Yin}
 We can extend the Douglas--Rachford result to the more general Davis--Yin case \citep{davisThreeOperatorSplittingScheme2017}, where we wish to solve
 \begin{align}

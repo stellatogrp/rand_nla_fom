@@ -29,12 +29,29 @@ labels) also gets ``<study>/one_sided.{png,pdf}``:
 
 Long runs are thinned in ``histories.csv`` (``sdp.run --history-rows``), so the
 curves show the stored iterations.
+
+``--sweep rank`` (or ``--sweep n``) draws one figure across studies instead,
+``<results-dir>/sweep_rank.{png,pdf}``, from their ``runs.csv``: against the
+planted rank (or the matrix order) of studies that differ in nothing else,
+
+* the products with ``M`` per outer iteration of the two-sided pair and of
+  the certified one-sided method at each guard size, with ``n`` dashed;
+* the median dimension of the Krylov subspace behind the accepted pairs, with
+  the planted rank dashed;
+* the wall-clock of the projection per outer iteration: the
+  eigendecompositions of exact proximal ADMM, the one-sided pairs with the
+  guard alone, and the one-sided pairs with their certificates.
+
+Each point is the median over the instances of a study at one ``sigma``
+(``--sigma``, default the middle one), with a whisker from the smallest to the
+largest instance.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import statistics
 from collections import defaultdict
 from pathlib import Path
 
@@ -43,6 +60,7 @@ from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 from plots import style
 
 FIGURE_SIZE = (style.TEXT_WIDTH, 4.6)
+SWEEP_SIZE = (style.TEXT_WIDTH, 2.6)
 
 
 def _read(path: Path) -> list[dict]:
@@ -413,18 +431,195 @@ def one_sided_figure(
     return style.save(fig, directory / "one_sided")
 
 
+def _plain_log(axis) -> None:
+    """Plain numbers at 1, 2, 5, 10, ... on a logarithmic axis."""
+    axis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
+    axis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+    axis.set_minor_formatter(NullFormatter())
+
+
+def sweep_figure(
+    results_dir: Path, directories: list[Path], key: str, sigma: float | None
+) -> list[Path]:
+    """Draw the one-sided projection across studies that differ in ``key`` only."""
+    other = "n" if key == "rank" else "rank"
+    runs = [row for directory in directories for row in _read(directory / "runs.csv")]
+    for fixed in (other, "m", "family"):
+        if len({row[fixed] for row in runs}) > 1:
+            raise SystemExit(
+                f"the studies differ in {fixed}; select with --study the ones "
+                f"that differ in {key} only"
+            )
+    certified = [row for row in runs if row["label"].startswith("certified_")]
+    if not certified:
+        raise SystemExit("the studies have no certified one-sided runs")
+    sigmas = sorted({float(row["sigma"]) for row in certified})
+    sigma = sigmas[len(sigmas) // 2] if sigma is None else sigma
+    guards = sorted({int(row["block_size"]) for row in certified})
+    xs = sorted({int(row[key]) for row in runs})
+
+    def values(x: int, prefix: str, block: int | None, quantity) -> list[float]:
+        """``quantity`` of every instance of one method at one point of the sweep."""
+        return [
+            quantity(row)
+            for row in runs
+            if int(row[key]) == x
+            and row["label"].startswith(prefix)
+            and (row["label"] == "exact" or float(row["sigma"]) == sigma)
+            and (block is None or int(row["block_size"]) == block)
+        ]
+
+    def outer(row: dict) -> int:
+        return int(row["outer_iterations"]) + 1
+
+    def products(row: dict) -> float:
+        return int(row["lanczos_matvecs"]) / outer(row)
+
+    def dimension(row: dict) -> float:
+        return float(row["subspace_dim_median"])
+
+    def milliseconds(row: dict) -> float:
+        seconds = float(row["projection_seconds"]) + float(row["certificate_seconds"])
+        return 1e3 * seconds / outer(row)
+
+    style.apply()
+    fig, (ax_work, ax_dim, ax_time) = style.plt.subplots(1, 3, figsize=SWEEP_SIZE)
+    colors = style.sweep_colors(len(guards) + 1)
+    markers = style.sweep_markers(len(guards) + 1)
+    handles, labels = [], []
+
+    def draw(ax, prefix, block, quantity, label, **look):
+        points = [(x, values(x, prefix, block, quantity)) for x in xs]
+        points = [(x, found) for x, found in points if found]
+        if not points:
+            return
+        middle = [statistics.median(found) for _, found in points]
+        line = ax.errorbar(
+            [x for x, _ in points],
+            middle,
+            yerr=[
+                [m - min(found) for m, (_, found) in zip(middle, points, strict=True)],
+                [max(found) - m for m, (_, found) in zip(middle, points, strict=True)],
+            ],
+            markersize=4,
+            linewidth=1.2,
+            elinewidth=0.8,
+            capsize=2,
+            **look,
+        )
+        if label not in labels:
+            handles.append(line)
+            labels.append(label)
+
+    two_sided = dict(color=style.CONTEXT, marker=style.CONTEXT_MARKER)
+    draw(ax_work, "inexact_", guards[0], products, "Two-sided pair", **two_sided)
+    draw(ax_dim, "inexact_", guards[0], dimension, "Two-sided pair", **two_sided)
+    for guard, color, marker in zip(guards, colors, markers, strict=False):
+        look = dict(color=color, marker=marker)
+        label = f"One-sided, certified, {guard} guard vectors"
+        draw(ax_work, "certified_", guard, products, label, **look)
+        draw(ax_dim, "certified_", guard, dimension, label, **look)
+    exact = dict(color=style.REFERENCE, marker=style.REFERENCE_MARKER)
+    draw(ax_time, "exact", None, milliseconds, "Eigendecomposition (exact)", **exact)
+    draw(
+        ax_time,
+        "one_sided_",
+        guards[0],
+        milliseconds,
+        f"One-sided, guard alone, {guards[0]} guard vectors",
+        color=colors[-1],
+        marker=markers[-1],
+    )
+    draw(
+        ax_time,
+        "certified_",
+        guards[0],
+        milliseconds,
+        f"One-sided, certified, {guards[0]} guard vectors",
+        color=colors[0],
+        marker=markers[0],
+    )
+
+    # Reference lines: the order n for the products, the planted rank for the
+    # subspace (a diagonal when it is the swept quantity).
+    fixed = int(runs[0][other])
+    dashed = dict(color=style.INK, linewidth=0.6, linestyle=(0, (4, 2)))
+    if key == "rank":
+        ax_work.axhline(fixed, **dashed)
+        ax_dim.plot(xs, xs, **dashed)
+        ends = ((ax_work, fixed, "$n$"), (ax_dim, xs[-1], "rank"))
+    else:
+        ax_work.plot(xs, xs, **dashed)
+        ax_dim.axhline(fixed, **dashed)
+        ends = ((ax_work, xs[-1], "$n$"), (ax_dim, fixed, "rank"))
+    for ax, level, text in ends:
+        ax.annotate(
+            text,
+            (xs[-1], level),
+            xytext=(-2, -3),
+            textcoords="offset points",
+            ha="right",
+            va="top",
+            fontsize=7,
+            color=style.INK,
+        )
+    ax_work.set_title("Products with $M$ per iteration")
+    ax_dim.set_title("Subspace dimension")
+    ax_time.set_title("Projection time (ms per iteration)")
+    name = "Planted rank $r$" if key == "rank" else "Matrix order $n$"
+    for ax in (ax_work, ax_dim, ax_time):
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xticks(xs)
+        ax.set_xticks([], minor=True)
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+        _plain_log(ax.yaxis)
+        ax.margins(y=0.12)
+        ax.set_xlabel(name)
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=3,
+        bbox_to_anchor=(0.5, -0.2),
+        handlelength=2.4,
+        columnspacing=1.4,
+    )
+    held = f"$n = {fixed}$" if key == "rank" else f"rank {fixed}"
+    fig.suptitle(
+        f"Planted SDPs, {held}, $m = {runs[0]['m']}$, $\\sigma = {sigma:g}$ "
+        "(median and range over the instances)",
+        fontsize=9,
+        color=style.INK,
+    )
+    fig.tight_layout(rect=(0, 0.0, 1, 1))
+    return style.save(fig, results_dir / f"sweep_{key}")
+
+
 def main(argv: list[str] | None = None) -> list[Path]:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--results-dir", type=Path, default=Path("results/sdp"))
     parser.add_argument("--study", action="append", help="study name (default: all)")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--block-size", type=int, default=None)
+    parser.add_argument(
+        "--sweep",
+        choices=("rank", "n"),
+        default=None,
+        help="draw one figure across the studies, against this quantity",
+    )
+    parser.add_argument("--sigma", type=float, default=None, help="for --sweep")
     args = parser.parse_args(argv)
     directories = sorted(path.parent for path in args.results_dir.glob("*/runs.csv"))
     if args.study:
         directories = [path for path in directories if path.name in args.study]
     if not directories:
         raise SystemExit(f"no studies under {args.results_dir}")
+    if args.sweep:
+        written = sweep_figure(args.results_dir, directories, args.sweep, args.sigma)
+        for path in written:
+            print(path)
+        return written
     written = []
     for directory in directories:
         labels = {row["label"] for row in _read(directory / "runs.csv")}

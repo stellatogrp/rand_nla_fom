@@ -1,0 +1,81 @@
+\documentclass[11pt]{article}
+
+\usepackage{graphicx} % Required for inserting images
+\usepackage{xcolor}
+\usepackage[normalem]{ulem}
+\newcommand{\TODO}[1]{{\color{purple}\textbf{TODO:} #1}}
+
+\usepackage{amssymb, amsfonts, amsmath, amsthm, mathtools}
+\usepackage[margin=1in, footskip=1cm, headheight = 1.5cm]{geometry}
+\makeatletter\def\blx@noerroretextools{}\makeatother % autonum loads etextools; demote biblatex's error to a warning
+\usepackage[style=ext-authoryear-comp, sorting=none, sortcites=true, maxcitenames=2, uniquename=false,
+            uniquelist=false, natbib=true, backend=biber]{biblatex}
+\DeclareOuterCiteDelims{parencite}{\bibopenbracket}{\bibclosebracket}
+\DeclareInnerCiteDelims{textcite}{\bibopenbracket}{\bibclosebracket}
+\addbibresource{bibliography.bib}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage[hypertexnames=false]{hyperref}
+\usepackage{microtype,booktabs,enumitem,array,longtable}
+% Floats: keep figures on text pages near their paragraphs, build float pages
+% only when they are nearly full, and never let a figure drift past its section.
+\usepackage[section]{placeins}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=cyan,
+    pdftitle={Expected Inner Work of Inexact Proximal Point Methods},
+    pdfpagemode=UseOutlines,
+    }
+\usepackage[nameinlink,capitalize]{cleveref}
+\usepackage{autonum}
+
+\makeatletter
+\AtBeginDocument{\autonum@generatePatchedReferenceCSL{Cref}}
+\makeatother
+% --- autonum + subequations: number the whole block when the block's own label is referenced ---
+\makeatletter
+\newif\ifautonum@forceNumbers
+\newif\ifautonum@subeq@rollback
+\let\autonum@possiblyHideNumberOrig\autonum@possiblyHideNumber
+\def\autonum@possiblyHideNumber{\ifautonum@forceNumbers\else\autonum@possiblyHideNumberOrig\fi}
+\AtBeginDocument{%
+  \CsLetCsLtxMacro{autonum@subequationsOld}{subequations}%
+  \CsLetCsLtxMacro{autonum@endsubequationsOld}{endsubequations}%
+  \renewenvironment{subequations}{\autonum@subequationsOld}{%
+    \ifautonum@forceNumbers\else\ifnum\value{equation}=0 \autonum@subeq@rollbacktrue\fi\fi % nothing inside got a number
+    \autonum@endsubequationsOld
+    \ifautonum@subeq@rollback\addtocounter{equation}{-1}\fi % give the parent number back
+  }%
+  % A \label issued at the subequations level (right after \begin{subequations}) whose key is
+  % referenced switches on numbering for every line of the block.
+  \LetLtxMacro\autonum@subeq@origLabel\label
+  \def\label{\@ifnextchar[\autonum@subeq@label@opt\autonum@subeq@label@noopt}%
+}
+\def\autonum@subeq@label@noopt#1{\autonum@subeq@check{#1}\autonum@subeq@origLabel{#1}}
+\def\autonum@subeq@label@opt[#1]#2{\autonum@subeq@check{#2}\autonum@subeq@origLabel[#1]{#2}}
+\def\autonum@subeq@check#1{\ifdefstring{\@currenvir}{subequations}{\ifcsedef{autonum@#1Referenced}{\autonum@forceNumberstrue}{}}{}}
+\makeatother
+\input{definitions.tex}
+
+
+\title{}
+\author{Pranav Reddy}
+\date{\small \today \vspace{-5mm}}
+
+\begin{document}
+\begin{abstract}
+    We analyze the computational effort of proximal algorithms where the proximal steps are replaced by approximate variants based on both deterministic and randomized inner solvers.
+    Our framework uses a relative error termination condition for the approximate subproblems.
+    We show that in this setting, it takes $O(\delta^{-2})$ total subproblem steps to achieve a first-order error of $\delta$, improving on the known $O(\delta^{-2}\log(1/\delta))$ rate.
+    Our framework applies to widely used operator splitting algorithms, and we apply it to deriving parameter stepsize guidelines for the alternating direction method of multipliers.    
+\end{abstract}
+
+\end{document}

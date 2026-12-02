@@ -115,6 +115,9 @@ use; it is not implemented.
 
 This implementation forms `B` and the test quantities as dense matrices, so
 every check costs a few `n^2` operations beyond the products with `M`.
+`sdp_v2` measured the variant (`../sdp_v2/LAUNCH_STATUS.md`), and `sdp_v3`
+sweeps the rank of the planted solution and the matrix order
+(`../sdp_v3/README.md`; `plots.sdp --sweep rank` and `--sweep n` draw them).
 
 ## Running
 
@@ -149,8 +152,8 @@ and, for the one-sided projection, that no accepted `B` has a positive
 eigenvalue. `plots.sdp` draws the figures of each study.
 
 On Della a campaign is a list of studies, one per line (`sdp_v1/studies.txt`,
-`sdp_v2/studies.txt`), run as a Slurm array by `slurm/sdp_sanity.slurm`; see
-`sdp_v1/README.md` and `sdp_v2/README.md`. `sdp_v1` ran the package before the
+`sdp_v2/studies.txt`, `sdp_v3/studies.txt`), run as a Slurm array by
+`slurm/sdp_sanity.slurm`; see the `README.md` of each. `sdp_v1` ran the package before the
 one-sided projection was added; that version is archived byte for byte in
 `releases/sdp_r1`, and its methods are unchanged here
 (`tests/test_sdp.py`).

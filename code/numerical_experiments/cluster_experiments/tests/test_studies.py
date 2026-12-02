@@ -863,3 +863,20 @@ def test_the_study_calibrates_on_its_first_instance_and_records_the_measurements
     assert first["c_test_seconds"] == pytest.approx(record["c_test"])
     second = read_rows(directory / "parts" / "1" / "setup" / "parameters.csv")[0]
     assert second["c_in_seconds"] == pytest.approx(record["c_in"])
+
+
+def test_stride_labels_keep_their_equalities_in_one_math_span():
+    both = figures._b_label(2, 2, 2)
+    assert both == (
+        r"$s = 2 = s^{\star}$ (Lemma 4.2)$= s^{\star}_{\mathrm{ex}}$ (Remark 4.4)"
+    )
+    assert figures._without_citations(both) == (
+        r"$s = 2 = s^{\star} = s^{\star}_{\mathrm{ex}}$"
+    )
+    assert (
+        figures._b_label(3, 2, 3) == r"$s = 3 = s^{\star}_{\mathrm{ex}}$ (Remark 4.4)"
+    )
+    assert figures._b_label(5, 2, 3) == "$s = 5$"
+    for label in (both, figures._without_citations(both), figures.SIGMASTAR):
+        # A space before a math "=" doubles its spacing; "$$" breaks the math.
+        assert " $=" not in label and "$$" not in label and r"^\star" not in label

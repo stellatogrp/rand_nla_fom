@@ -66,30 +66,355 @@
 \input{definitions.tex}
 
 
-\title{Expected Inner Work of Inexact Proximal Point Methods}
+\title{Proximal Algorithms with Approximate Inner Steps: Inner Work Analysis and Stepsize Tuning}
 \author{Pranav Reddy}
 \date{\small \today \vspace{-5mm}}
 
 \begin{document}
 \maketitle
+
+\begin{abstract}
+    We analyze the computational effort of proximal algorithms where the proximal steps are replaced by approximate variants based on both deterministic and randomized inner solvers.
+    Our framework uses a relative error termination condition for the approximate subproblems.
+    We show that in this setting, it takes $O(\delta^{-2})$ total subproblem steps to achieve a first-order error of $\delta$, improving on the known $O(\delta^{-2}\log(1/\delta))$ rate.
+    Our framework applies to widely used operator splitting algorithms, and we apply it to deriving parameter stepsize guidelines for the alternating direction method of multipliers.    
+\end{abstract}
+
 \section{Introduction}
+\TODO{
 I think the focus should be on how we have a very general framework for analyzing first-order methods which require a subproblem oracle.
 This framework is plug-and-play: someone can take their favorite first-order method, choose a particular inner solver, and substitute the convergence guarantees for that inner solver into our work to get heuristics for parameter selection.
 Theoretically, we improve previous total work bounds from $O(\delta^{-2}\log(1/\delta))$ to $O(\delta^{-2})$ by considering the effect of warm-starting, rather than a naive (worst inner) $\times$ (worst outer) bound.
 We can also emphasize that we allow randomized inner methods and show some high-probability guarantees for these.
-
+}
 \subsection{Contribution}
 \subsection{Prior Work}
 
 \section{Overview of General Framework and Outer Convergence Guarantees}
-\begin{enumerate}
-    \item Introduce general algorithm and framework.
+The problem we consider for the remainder of this work is the inclusion problem
+\begin{align}
+    \text{find } x \text{ such that } 0 \in\Acal x, \label{eq:monotone-inclusion}
+\end{align}
+where $A:\Hcal\rightrightarrows\Hcal$ is a set-valued operator.
+
+We make the following assumption.
+\begin{assumption}\label{assumption:well-defined-resolvents}
+    We assume that $\Acal$ is a maximal monotone operator $\Acal: \Hcal \rightrightarrows \Hcal$ on the Hilbert space $\Hcal$ with at least one zero: $\zer \Acal \neq\varnothing$.
+    We also assume that the map $\Ccal:\Dcal\to\Hcal$ is a bounded linear map between Hilbert spaces, that $\Ccal^*$ is surjective, and that $(\Ccal\Ccal^* + \gamma\Acal)^{-1}\Ccal\Ccal^*$ is defined everywhere.
+\end{assumption}
+% Assuming $A$ is monotone, the inclusion problem \Cref{eq:monotone-inclusion} includes positive semidefinite linear systems\footnote{Namely, the linear systems $Ax=b$ where $A+A^\top\succeq0$.}, convex optimization, and convex-concave minimax problems.
+
+\begin{definition}\label{def:b-definition}
+Define the operator $\Bcal$ by its graph as
+\begin{equation}
+    \gra{\Bcal} = \{ (\Ccal^* u, z) \mid \Ccal z\in\Acal u\}.
+\end{equation}
+\end{definition}
+Note that $\Bcal$ itself need not have full domain.
+In particular, $\dom \Bcal \subseteq \Ccal^*\dom\Acal$, with strict inclusion a possibility.
+One way of viewing this definition is that $\Bcal$ is a projection of $\Acal$ onto a lower-dimensional space.
+
+\begin{lemma}\label{lem:B-properties}
+    For $\Bcal$ defined as in \Cref{def:b-definition}, under \Cref{assumption:well-defined-resolvents}, the following hold:
     \begin{enumerate}
-        \item Some motivation for definitions + assumptions.
+        \item $\zer{\Bcal} = \Ccal^* \zer{\Acal}$.
+        \item For $x\in\Dcal$, $w = (I+\gamma \Bcal)^{-1}x$ if and only if there exist $v\in\Hcal$ and $z\in\Dcal$ such that $x = \Ccal^* v + \gamma z$, $\Ccal z \in \Acal v$, and $w = \Ccal^* v$. Moreover, such $v$ and $z$ exist for every $x\in\Dcal$.
+        \item $\Bcal$ is maximal monotone.
     \end{enumerate}
-    \item Key lemmas for inner work guarantees.
-    \item The outer convergence guarantees are pretty standard, so this section could be brief.
-\end{enumerate}
+\end{lemma}
+\begin{proof}
+        The first claim is immediate.
+        The second follows from \Cref{assumption:well-defined-resolvents} and manipulating the definition of $\Bcal$:
+\begin{align}
+    (I+\gamma \Bcal)^{-1}x = w &\iff x \in (I+\gamma \Bcal)w \\
+    &\iff x \in (I+\gamma \Bcal)w, \ w = \Ccal^* v \text{ for some } v \text{ with } \Ccal^*v \in \dom\Bcal \\
+    &\iff x = \Ccal^* v + \gamma z, \ \Ccal z \in \Acal v, \ w = \Ccal^* v.
+\end{align}
+For existence, fix $x\in\Dcal$ and, since $\Ccal^*$ is surjective, we can write $x = \Ccal^*\tilde x$.
+By \Cref{assumption:well-defined-resolvents} there exists $v$ with $\Ccal\Ccal^*\tilde x \in (\Ccal\Ccal^* + \gamma\Acal)v$, i.e., $\gamma^{-1}\Ccal\Ccal^*(\tilde x - v)\in\Acal v$.
+Setting $z = \gamma^{-1}\Ccal^*(\tilde x - v)$ gives $\Ccal z\in\Acal v$ and $\Ccal^* v + \gamma z = \Ccal^*\tilde x = x$.
+
+The third item follows from the fact that
+\begin{align}
+    \ip{\Ccal^* u_1 - \Ccal^* u_2}{z_1-z_2} = \ip{u_1 - u_2}{\Ccal z_1-\Ccal z_2} \geq 0,
+\end{align}
+since $\Ccal z_i\in\Acal u_i$ and $\Acal$ is monotone.
+Maximality follows from \Cref{assumption:well-defined-resolvents}: by item 2, $\range(I+\gamma \Bcal) = \Dcal$, so $\Bcal$ is maximal by Minty's theorem \citep[Theorem 21.1]{bauschkeConvexAnalysisMonotone2017}.
+\end{proof}
+
+In some cases, however, we would like to avoid assuming that the operator $A$ in the inclusion problem \Cref{eq:monotone-inclusion} is monotone.
+However, it is possible that the correct choice of $C$ may result in an operator $B$ as defined in \Cref{def:b-definition} that is monotone, even though the underlying operator $A$ is not monotone.
+Therefore, we may take \Cref{lem:B-properties} as an assumption.
+\begin{assumption}\label{assumption:well-defined-b-operator}
+    We assume that $\Bcal$ defined in \Cref{def:b-definition} is a maximal monotone operator with at least one zero: $\zer\Bcal\neq\varnothing$.
+    We also assume that the map $\Ccal:\Dcal\to\Hcal$ is a bounded linear map between Hilbert spaces with $\Ccal^*$ surjective.
+\end{assumption}
+% \Cref{prop:davis-yin}
+\TODO{add ref to example}
+Using \Cref{assumption:well-defined-resolvents,assumption:well-defined-b-operator}, we can now introduce \Cref{alg:main-algorithm}, whose convergence properties we will analyze in this section.
+\begin{algorithm}
+\caption{\TODO{name?}}\label{alg:main-algorithm}
+\begin{algorithmic}[1]
+\STATE \textbf{Initialize:} $w_0 \in \Dcal$, inexactness $\sigma \in [0,1)$, stepsize $\gamma > 0$, stride $s \in\mathbb{N}$, and terminal error $\delta$
+\FOR{$k = 0, 1, 2, \ldots$}
+  \STATE Produce a pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$ with
+  \[
+    \Ccal z_{k} \in \Acal u_{k}, \qquad
+    \gamma z_{k} + \Ccal^* u_{k} \approx w_k.
+  \]
+    \IF {$\norm{z_{k}} \leq \delta$}
+        \RETURN $(u_k, z_k,w_k)$.
+    \ELSIF {$\norm{\gamma z_{k} + \Ccal^* u_{k} - w_k} \leq \sigma \norm{\Ccal^* u_{k} - w_k}$}
+        \STATE Set $w_{k+1} \leftarrow w_k - \gamma z_{k}$.
+    \ELSE
+        \STATE Improve the pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$ with $\Ccal z_{k} \in \Acal u_{k}$ via the iterative procedure $s$ times and go to line 4.
+    \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+
+The following proposition shows that at stopping, the returned iterates provide a certificate of distance to optimality.
+\begin{proposition}\label{prop:certificate}
+    Every output from the $\norm{z}\leq\delta$ terminal test of \Cref{alg:main-algorithm} satisfies
+    \begin{equation}\label{eq:original-certificate}
+    \Ccal z\in\Acal u,\qquad
+    \dist(0,\Acal u)\leq\norm{\Ccal z}
+    \leq \norm{\Ccal}\delta.
+    \end{equation}
+    % Recall that the operator $\Bcal$ is defined by its graph as
+    % \begin{equation}
+    %     \gra{\Bcal} = \{ (\Ccal^* u, z) : \Ccal z\in\Acal u\}.
+    % \end{equation}
+    % and we also defined $J=(I+\gamma \Bcal)^{-1}$ and $R=I-J$ (see \Cref{def:b-definition}).
+    Moreover, after stopping we also have
+    \begin{equation}\label{eq:terminal-fp}
+    \norm{ \Ccal^* u - J\Ccal^* u}\leq \gamma\delta.
+    \end{equation}
+    That is, the fixed point residual also satisfies the bound at halting.
+    Note that the returned iterate may not satisfy the relative error criterion.
+\end{proposition}
+\begin{proof}
+    The first claim is immediate from the definition of \Cref{alg:main-algorithm}.
+    For the second, let $q=\Ccal^* u - J\Ccal^* u = (I-J)\Ccal^* u$.
+    Then,
+    \begin{equation}
+        \left(\Ccal^* u -q,\frac{q}{\gamma}\right) = \left(J\Ccal^* u, \frac{q}{\gamma}\right) = \left(J\Ccal^* u,\frac{(I-J)\Ccal^* u}{\gamma}\right).
+    \end{equation}
+    Using \Cref{assumption:well-defined-b-operator}, there exists $x$ such that $\Ccal^* x = J \Ccal^*u$.
+    Then,
+    \begin{align}
+        \Ccal^* x = (I+\gamma \Bcal)^{-1}\Ccal^* u &\iff  \Ccal^* u \in \Ccal^*x + \gamma \Bcal \Ccal^*x \\
+        &\iff  \Ccal^* u = \Ccal^*x + \gamma \xi, \quad \Ccal \xi \in \Acal x \\
+        &\iff  \frac{\Ccal^* (u - x)}{\gamma} = \xi, \quad \Ccal \xi \in \Acal x.
+    \end{align}
+    Thus, we can write 
+    \begin{align}
+        \left(J\Ccal^* u,\frac{(I-J)\Ccal^* u}{\gamma}\right) &= (\Ccal^* x, \gamma^{-1}\Ccal^* (u - x)) ,\quad \frac{\Ccal^* (u - x)}{\gamma} = \xi, \Ccal \xi \in \Acal x \\
+        &= (\Ccal^* x, \xi) ,\quad \frac{\Ccal^* (u - x)}{\gamma} = \xi, \Ccal \xi \in \Acal x,
+    \end{align}
+    so $\left(\Ccal^* u -q,\frac{q}{\gamma}\right)\in\gra \Bcal$.
+    Since $(\Ccal^* u, z) \in\gra \Bcal$ and $\Bcal$ is monotone,
+    \begin{align}
+        0 \leq \ip{(\Ccal^* u -q) - \Ccal^* u}{\frac{q}{\gamma} - z} = \ip{q}{z-\frac{q}{\gamma}}.
+    \end{align}
+    Thus, $\ip{q}{\gamma z-q}\geq0$ and hence
+    \begin{align}
+        \norm{\gamma z}^2 = \norm{\gamma z - q}^2 + 2\ip{\gamma z - q}{q} + \norm{q}^2 \geq \norm{q}^2.
+    \end{align}
+    Applying the stopping rule $\norm{z_k} \leq \delta$ from \Cref{alg:main-algorithm} (line 4) completes the proof.
+\end{proof}
+
+The next lemma is needed to show the convergence of \Cref{alg:main-algorithm}.
+\begin{lemma}\label{lem:exact-inexact-graph-pair-inequalities}
+    The resolvent $J$ and its fixed-point residual $R := I - J$ are firmly nonexpansive.
+    If $(y,z)\in\gra{\Bcal}$ is a candidate update pair (as in line 3 of \Cref{alg:main-algorithm} with $y = \Ccal^* u$) at $w$, then
+    \begin{align}
+        y &= J(\gamma z + y),\label{eq:resolvent-identity-y} \\
+        \gamma z &= R(\gamma z + y), \label{eq:fixed-point-identity-z} \\
+        \norm{y-J(w)}^2 + \norm{\gamma z-R(w)}^2 &\leq \norm{\gamma z + y - w}^2. \label{eq:graph-error-component-bound}
+    \end{align}
+    If the pair $(y,z)$ passes the relative error test, then we also have
+    \begin{align}
+        (1-\sigma)\norm{y-w} \leq &\norm{R(w)} \leq (1+\sigma)\norm{y-w}, \label{eq:fixed-point-resolvent-bound} \\
+        (1-\sigma)\norm{y-w} \leq &\norm{\gamma z} \leq (1+\sigma)\norm{y-w}, \label{eq:fixed-point-update-bound}\\
+        \norm{\gamma z + y - w} &\leq \frac{\sigma}{1-\sigma}\norm{R(w)}, \label{eq:fixed-point-vs-error-bound}\\
+        \norm{\gamma z} &\leq \frac{\norm{R(w)}}{1-\sigma}.\label{eq:fixed-point-update-vs-resolvent-bound}
+    \end{align}
+    Moreover, $\norm{R(w)} \leq \dist{(w,\zer \Bcal)}$.
+\end{lemma}
+\begin{proof}
+    For the first equation, note that $y = \Ccal^*u$ and thus
+    \begin{align}
+        y &= J(\gamma z + y) \iff \gamma z + y \in y + \gamma \Bcal y \iff z \in \Bcal\Ccal^* u,
+    \end{align}
+    which is the definition of $\Bcal$.
+    Next,
+    \begin{align}
+        R(\gamma z + y) = \gamma z + y - J(\gamma z + y) = \gamma z + y - y = \gamma z.
+    \end{align}
+    Firm nonexpansiveness follows from \Cref{assumption:well-defined-b-operator} and the firm nonexpansiveness of resolvents of maximal monotone operators \citep[Corollary 23.11]{bauschkeConvexAnalysisMonotone2017}.
+    
+    Next, by the monotonicity of $\Bcal$,
+    \begin{align}
+        \ip{y_1-y_2}{z_1-z_2} \geq 0,
+    \end{align}
+    so $\ip{y_1-y_2}{\gamma z_1-\gamma z_2} \geq 0$ as well.
+    For an exact pair, $w = y+\gamma z$ with $z \in \Bcal y$,
+    \begin{align}
+        \norm{w_1-w_2}^2 &= \norm{\gamma z_1-\gamma z_2}^2 + \norm{y_1-y_2}^2 + 2\ip{y_1-y_2}{\gamma z_1-\gamma z_2} \\
+        &\geq \norm{\gamma z_1-\gamma z_2}^2 + \norm{y_1-y_2}^2. \label{eq:component-bound-expansiveness}
+    \end{align}
+    Note that since $w = y+\gamma z$ with $z \in \Bcal y$, we have $y = J(w)$ and $\gamma z = R(w)$.
+    That is, \Cref{eq:component-bound-expansiveness} states $\norm{w_1-w_2}^2 \geq \norm{R(w_1)-R(w_2)}^2 + \norm{J(w_1)-J(w_2)}^2$ for all $w_1$ and $w_2$.
+
+    Let $e = \gamma z + y -w$, the graph residual.
+    Note that $w + e = \gamma z + y$.
+    Since $y = J(\gamma z + y) = J(w+e)$,
+    \begin{equation}
+        \gamma z = w + e - y = w + e - J(w+e) = (I-J)(w+e) = R(w+e).
+    \end{equation}
+    Thus, using the resolvent identities $y= J(\gamma z +y)$ and $\gamma z = R(\gamma z + y)$ \Cref{eq:resolvent-identity-y,eq:fixed-point-identity-z} and the component bound $\norm{w_1-w_2}^2 \geq \norm{\gamma z_1 - \gamma z_2}^2 + \norm{y_1 - y_2}^2$ \Cref{eq:component-bound-expansiveness} with $w_1 = w+e$ and $w_2 = w$,
+    \begin{align}
+        \norm{e}^2 = \norm{(w+e)-w}^2 &\geq \norm{R(w+e)-R(w)}^2 + \norm{J(w+e)-J(w)}^2 \\
+        &= \norm{R(\gamma z + y)-R(w)}^2 + \norm{J(\gamma z + y)-J(w)}^2 \\
+        &= \norm{\gamma z-R(w)}^2 + \norm{y-J(w)}^2.
+    \end{align}
+
+    Now suppose the relative error test $\norm{e}\leq\sigma\norm{y-w}$ holds.
+    By the reverse triangle inequality,
+    \begin{align}
+        |\norm{y-w} - \norm{R(w)}| = |\norm{y-w} - \norm{w - J(w)}| \leq \norm{y-J(w)} \leq \norm{e} \leq \sigma\norm{y-w}.
+    \end{align}
+    This is the residual bound \Cref{eq:fixed-point-resolvent-bound}.
+    Next, $\gamma z = e - (y - w)$, so the triangle inequality gives
+    \begin{align}
+        (1-\sigma)\norm{y-w} \leq \norm{y-w} - \norm{e} \leq \norm{\gamma z} \leq \norm{y-w} + \norm{e} \leq (1+\sigma)\norm{y-w},
+    \end{align}
+    which is the update bound \Cref{eq:fixed-point-update-bound}.
+    Combining $\norm{e}\leq\sigma\norm{y-w}$ with the left inequality of \Cref{eq:fixed-point-resolvent-bound} gives the error bound \Cref{eq:fixed-point-vs-error-bound}.
+    Finally, $\norm{\gamma z - R(w)} \leq \norm{e}$ and $\norm{e} \leq \frac{\sigma}{1-\sigma}\norm{R(w)}$ by the component bound \Cref{eq:graph-error-component-bound} and the error bound \Cref{eq:fixed-point-vs-error-bound}, so
+    \begin{align}
+        \norm{\gamma z} \leq \norm{R(w)} + \norm{\gamma z - R(w)} \leq \norm{R(w)} + \norm{e} \leq \left(1 + \frac{\sigma}{1-\sigma}\right)\norm{R(w)} = \frac{\norm{R(w)}}{1-\sigma},
+    \end{align}
+    which is the bound \Cref{eq:fixed-point-update-vs-resolvent-bound}.
+
+    Lastly, if $w^\star\in\zer \Bcal$, then $J w^\star = w^\star$.
+    Thus, $R(w^\star) = 0$, so by the nonexpansiveness of $R$,
+    \begin{align}
+        \norm{R(w)} = \norm{R(w) - R(w^\star)} \leq \norm{w-w^\star}.
+    \end{align}
+    Taking infimums shows the desired result.
+\end{proof}
+Using \Cref{lem:exact-inexact-graph-pair-inequalities}, we can prove that $\dist(w_k,\zer B)$ is monotonically decreasing.
+\begin{lemma}\label{lem:one-step-decrease-inequality}
+    For an accepted pair with $w^+ = w - \gamma z$ and any $w^\star\in\zer \Bcal$, 
+    \begin{align}
+        \norm{w^+ - w^\star}^2 \leq \norm{w - w^\star}^2 - \norm{y-w}^2 + \norm{\gamma z + y - w}^2.
+    \end{align}
+    Under the relative error rule, this yields
+    \begin{align}
+        \norm{w^+ - w^\star}^2 &\leq \norm{w - w^\star}^2 - \frac{\gamma^2(1-\sigma)}{1+\sigma}\norm{z}^2, \\
+        \norm{w^+ - w^\star}^2 &\leq \norm{w - w^\star}^2 - \frac{1-\sigma}{1+\sigma}\norm{R(w)}^2.
+    \end{align}
+\end{lemma}
+\begin{proof}
+    Recall that we defined $e = \gamma z + y - w$, the graph residual.
+    The claim then follows immediately from expanding $w = \gamma z + y - e$:
+    \begin{align}
+        \norm{w - w^\star}^2 &= \norm{w-\gamma z - w^\star}^2 + 2\ip{w-\gamma z - w^\star}{\gamma z} + \norm{\gamma z}^2 \\
+        &= \norm{w-\gamma z - w^\star}^2 + 2\ip{y-e - w^\star}{\gamma z} + \norm{\gamma z}^2 \\
+        &= \norm{w-\gamma z - w^\star}^2 + 2\ip{y - w^\star}{\gamma z} - 2\ip{e}{\gamma z} + \norm{\gamma z}^2.
+    \end{align}
+    Using the monotonicity of $\Bcal$ (with $(w^\star,0),(y,z)\in\gra \Bcal$) on the first inner product term and then completing the square yields 
+    \begin{align}
+        \norm{w - w^\star}^2 &\geq \norm{w-\gamma z - w^\star}^2 - \norm{e}^2 + \norm{e - \gamma z}^2 \\
+        &=  \norm{w-\gamma z - w^\star}^2 - \norm{\gamma z + y - w}^2 + \norm{w-y}^2.
+    \end{align}
+    Applying the relative error rule, $\norm{e} \leq \sigma\norm{y-w}$, and \Cref{lem:exact-inexact-graph-pair-inequalities} yields 
+    \begin{align}
+        \norm{w-\gamma z - w^\star}^2 &\leq \norm{w - w^\star}^2 + \norm{\gamma z + y - w}^2 - \norm{w-y}^2 \\
+        &\leq \norm{w - w^\star}^2 + \sigma^2 \norm{y - w}^2 - \norm{w-y}^2 \\
+        &= \norm{w - w^\star}^2 - (1 - \sigma^2)\norm{w-y}^2 \\
+        &\leq \norm{w - w^\star}^2 - \frac{(1 - \sigma^2)}{(1+\sigma)^2}\norm{\gamma z}^2.
+    \end{align}
+    The last inequality uses $\norm{\gamma z}\leq(1+\sigma)\norm{y-w}$ from the update bound \Cref{eq:fixed-point-update-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities}, which yields the first bound.
+    Using $\norm{R(w)}\leq(1+\sigma)\norm{y-w}$ from the residual bound \Cref{eq:fixed-point-resolvent-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities} instead gives the second.
+\end{proof}
+The descent inequalities of \Cref{lem:one-step-decrease-inequality} show how the inexactness, through the parameter $\sigma$, affects the convergence of \Cref{alg:main-algorithm}.
+These results immediately imply the $O(K^{-1})$ convergence of \Cref{alg:main-algorithm}.
+\begin{theorem}\label{thm:convergence-guarantee}
+    After $K$ accepted updates,
+    \begin{align}
+        \sum_{k=0}^{K-1}\norm{\gamma z_k}^2 &\leq \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma}.
+    \end{align}
+    As a result, 
+    \begin{equation}
+        \min_{k=0,\dots,K-1}\norm{\Ccal z_k} \leq \frac{\norm{\Ccal}\sqrt{1+\sigma}\dist{(w_0,\zer \Bcal)}}{\gamma\sqrt{(1-\sigma)K}}.
+    \end{equation}
+    Moreover, if $K_\delta$ is the number of accepted updates before returning a point satisfying  $\norm{z_{K_\delta}} \leq \delta$ (the terminal test of \Cref{alg:main-algorithm}), then
+    \begin{align}
+        K_{\delta} \leq \left\lfloor \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{\gamma^2\delta^2(1-\sigma)} \right\rfloor =: K_{\delta}^+.
+    \end{align}
+    Moreover, if $K_\delta > 0$, then $K_\delta < K_\delta^+$.
+\end{theorem}
+\begin{proof}
+    The first two claims follow immediately from the telescoping identity of \Cref{lem:one-step-decrease-inequality} and an application of \Cref{prop:certificate}.
+    The last claim follows from the fact that for all iterations before $K_\delta$, the accepted iterate satisfies $\norm{z_k} > \delta$.
+    Therefore, applying the first claim with $K = K_\delta$,
+    \begin{align}
+        \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma} \geq \sum_{k=0}^{K_\delta-1}\norm{\gamma z_k}^2 &\geq K_\delta \gamma^2\delta^2,
+    \end{align}
+    where the second inequality is strict if $K_\delta\geq1$ and trivial if $K_\delta = 0$.
+    Recognizing that $K_\delta$ is an integer and rearranging yields the result.
+\end{proof}
+\begin{corollary}
+    Using \Cref{thm:convergence-guarantee} and setting $\delta=0$, we find $\min_{k=0,\dots,K-1}\norm{z_k}^2 = o(K^{-1})$.
+\end{corollary}
+\begin{proof}
+    From the first part of \Cref{thm:convergence-guarantee}, we know that $\sum_{k=0}^{\infty}\norm{\gamma z_k}^2 \leq \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma}$.
+    Thus,
+    \begin{align}
+        \frac{K}{2}\min_{k=0,\dots,K-1}\norm{\gamma z_k}^2 &\leq \sum_{k=\lfloor\frac{K}{2}\rfloor}^{K-1}\norm{\gamma z_k}^2 \leq \sum_{k=\lfloor\frac{K}{2}\rfloor}^{\infty}\norm{\gamma z_k}^2 \to 0
+    \end{align}
+    as $K\to\infty$.
+    As $\gamma > 0$, we see that $\min_{k=0,\dots,K-1}\norm{z_k}^2 = o(K^{-1})$.
+\end{proof}
+\Cref{thm:convergence-guarantee} bounds the number of iterations until stopping, and \Cref{prop:certificate} shows that the returned iterates certify the error at stopping.
+Under an error bound guarantee, we obtain linear convergence of the method, where the contraction factor is attenuated by the inexactness of the method.
+\begin{theorem}\label{thm:error-bound-outer-convergence-guarantee}
+    Under an error bound guarantee of the form 
+    \begin{align}
+        \dist(w_k,\zer \Bcal) \leq \Lambda \norm{R(w_k)}
+    \end{align}
+    for all $k$, where $\Lambda \geq 1$, we find that
+    \begin{align}
+        \dist(w_k,\zer \Bcal)^2 &\leq \left( 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)} \right)^k \dist(w_0,\zer \Bcal)^2.
+    \end{align}
+    Moreover, the stopping time $K_\delta = \min\left\{ k \mid \norm{z_k} \leq \delta \right\}$ obeys
+    \begin{align}
+        K_\delta &\leq \frac{\log\left[ \dist(w_0,\zer \Bcal)^2 \right] - \log\left[ (1-\sigma)^2\gamma^2\delta^2 \right]}{\log\frac{1}{\omega}},
+    \end{align}
+    where $\omega = 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)}$.
+\end{theorem}
+\begin{proof}
+    From \Cref{lem:one-step-decrease-inequality},
+    \begin{align}
+        \dist(w^+,\zer \Bcal)^2 &\leq \dist(w,\zer \Bcal)^2 - \frac{1-\sigma}{1+\sigma}\norm{R(w)}^2 \\
+        &\leq \left( 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)} \right)\dist(w,\zer \Bcal)^2.
+    \end{align}
+    Unraveling the recursion completes the proof of the first inequality.
+    
+    Next, by the bound \Cref{eq:fixed-point-update-vs-resolvent-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities}, $\norm{z_k}\leq \frac{\dist(w_k,\zer \Bcal)}{\gamma(1-\sigma)}$ for updates passing the relative error test.
+    Thus, a sufficient condition for stopping is $\dist(w_k,\zer \Bcal)\leq (1-\sigma)\gamma\delta$, which happens after at most 
+    \begin{align}
+        \frac{\log\left[ \dist(w_0,\zer \Bcal)^2 \right] - \log\left[ (1-\sigma)^2\gamma^2\delta^2 \right]}{\log\frac{1}{\omega}}
+    \end{align}
+    accepted updates, with  $\omega = 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)}$.
+\end{proof}
+\begin{remark}
+    The convergence results of \Cref{thm:convergence-guarantee,thm:error-bound-outer-convergence-guarantee} can be modified to cover the case of deterministic time-varying stepsizes as well.
+    This case is a simple application of \Cref{lem:one-step-decrease-inequality}, and we omit it here.
+\end{remark}
 
 \section{Inner Work Guarantees}
 \begin{enumerate}

@@ -532,3 +532,50 @@ def test_figure_is_drawn_from_the_tables(tmp_path):
     assert all(path.stat().st_size > 0 for path in written)
     with pytest.raises(SystemExit):
         figures.main(["--results-dir", str(tmp_path / "missing")])
+
+
+def test_sweep_figure_is_drawn_across_studies(tmp_path):
+    from plots import sdp as figures
+
+    def study(name: str, n: int, rank: int) -> None:
+        run.main(
+            [
+                "--allow-local",
+                "--results-dir",
+                str(tmp_path),
+                "--name",
+                name,
+                "--n",
+                str(n),
+                "--m",
+                "20",
+                "--rank",
+                str(rank),
+                "--seeds",
+                "0",
+                "1",
+                "--sigmas",
+                "0.5",
+                "--block-sizes",
+                "2",
+                "--groups",
+                "exact",
+                "inexact",
+                "one_sided",
+                "certified",
+            ]
+        )
+
+    study("r2", 12, 2)
+    study("r3", 12, 3)
+    written = figures.main(["--results-dir", str(tmp_path), "--sweep", "rank"])
+    assert [path.name for path in written] == ["sweep_rank.png", "sweep_rank.pdf"]
+    assert all(path.parent == tmp_path and path.stat().st_size > 0 for path in written)
+    # Studies that also differ in the order are not one sweep of the rank,
+    # unless the ones that are get selected.
+    study("n14", 14, 2)
+    with pytest.raises(SystemExit, match="differ in n"):
+        figures.main(["--results-dir", str(tmp_path), "--sweep", "rank"])
+    selected = ["--study", "r2", "--study", "n14"]
+    written = figures.main(["--results-dir", str(tmp_path), "--sweep", "n", *selected])
+    assert [path.name for path in written] == ["sweep_n.png", "sweep_n.pdf"]

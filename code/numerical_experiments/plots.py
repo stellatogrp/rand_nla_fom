@@ -81,11 +81,13 @@ LABELS = {
         title="Inexact PPM, Huber-loss fitting",
     ),
 }
-SUBOPT = r"Suboptimality $|f(x_k)-f^\star|$"
+SUBOPT = r"Suboptimality $|f(x_k)-f^{\star}|$"
 SIGMA = r"\sigma"
-BSTAR = r"s^\star"
-BEXACT = r"s^\star_{\mathrm{ex}}"
-SIGMASTAR = r"\sigma^\star"
+# Superscripts in braces: an unbraced ``^\star`` sets the star as a binary
+# operator, small and followed by a gap.
+BSTAR = r"s^{\star}"
+BEXACT = r"s^{\star}_{\mathrm{ex}}"
+SIGMASTAR = r"\sigma^{\star}"
 nan = float("nan")
 # Shift, in seconds, of the geometric mean in ``walltime_sgm`` (``--walltime-shift``).
 WALLTIME_SHIFT = 1.0
@@ -212,13 +214,29 @@ def _convergence_suffix(row: dict) -> str:
     return f" [{converged}/{runs} converged]" if converged < runs else ""
 
 
-def _b_suffix(b: int, b_best: int, b_exact: int) -> str:
-    suffix = ""
+def _b_label(b: int, b_best: int, b_exact: int) -> str:
+    """``s = b`` and the recommendations it equals, as one equality chain.
+
+    The equalities stay in math, where ``=`` has the math font's width and
+    spacing: the first in the math span of ``s = b``, and one that follows a
+    citation in a math span that starts right after it, as a space before the
+    span would add to the spacing math puts around ``=``.
+    """
     if b == b_best:
-        suffix += f" $= {BSTAR}$ (Lemma 4.2)"
+        label = f"$s = {b} = {BSTAR}$ (Lemma 4.2)"
+        if b == b_exact:
+            label += f"$= {BEXACT}$ (Remark 4.4)"
+        return label
     if b == b_exact:
-        suffix += f" $= {BEXACT}$ (Remark 4.4)"
-    return suffix
+        return f"$s = {b} = {BEXACT}$ (Remark 4.4)"
+    return f"$s = {b}$"
+
+
+def _without_citations(label: str) -> str:
+    """A series label without its citations, an equality chain in one math span."""
+    for citation in ("(Prop. 5.1)", "(Lemma 4.2)", "(Remark 4.4)"):
+        label = label.replace(f"$ {citation}$", " ").replace(f" {citation}", "")
+    return label
 
 
 def sweep_series(study: Study, sweep: str) -> list[Series]:
@@ -241,7 +259,7 @@ def sweep_series(study: Study, sweep: str) -> list[Series]:
         if sweep == "sigma":
             label = f"${SIGMA} = {_fmt(row['sigma'])}$"
         else:
-            label = f"$s = {int(row['b'])}$" + _b_suffix(int(row["b"]), b_best, b_exact)
+            label = _b_label(int(row["b"]), b_best, b_exact)
         label += _convergence_suffix(row)
         series.append(Series(config_key(row), label, color, marker))
     for row in added:
@@ -253,7 +271,7 @@ def sweep_series(study: Study, sweep: str) -> list[Series]:
             if b == b_best:
                 label = f"${BSTAR} = {b}$ (Lemma 4.2)"
                 if b == b_exact:
-                    label += f" $= {BEXACT}$ (Remark 4.4)"
+                    label += f"$= {BEXACT}$ (Remark 4.4)"
             elif b == b_exact:
                 label = f"${BEXACT} = {b}$ (Remark 4.4)"
                 linestyle, marker = "--", "*"
@@ -720,7 +738,7 @@ def _recommendation_handles(study: Study, sweep: str) -> tuple[list, list[str]]:
         )
         names.append(f"unrelaxed ${BEXACT}$ (Remark 4.4)")
     else:
-        names[0] = f"recommended ${BSTAR}$ (Lemma 4.2) $= {BEXACT}$ (Remark 4.4)"
+        names[0] = f"recommended ${BSTAR}$ (Lemma 4.2)$= {BEXACT}$ (Remark 4.4)"
     return handles, names
 
 
@@ -925,11 +943,11 @@ def _walltime_chart(
             rows.append((labels["near"], row))
     for s in sweep_series(study, "sigma"):
         row = study.row(s.key)
-        name = s.label.replace(" (Prop. 5.1)", "") + f", $s = {int(row['b'])}$"
+        name = _without_citations(s.label) + f", $s = {int(row['b'])}$"
         rows.append((name, row))
     for s in sweep_series(study, "b"):
         row = study.row(s.key)
-        name = s.label.replace(" (Lemma 4.2)", "").replace(" (Remark 4.4)", "")
+        name = _without_citations(s.label)
         rows.append((name + f", ${SIGMA} = {_fmt(row['sigma'])}$", row))
     by_key: dict[tuple, list[dict]] = defaultdict(list)
     for result in study.results:
@@ -1147,7 +1165,7 @@ def bstar_model(study: Study) -> list[Path]:
         Line2D([], [], color=style.MEASURED, marker="o", markersize=4, linewidth=1.2),
     ]
     names = [
-        r"relaxed bound (Lemma 4.2): $c_{in}W + c_{test}(1 + W/s)$, "
+        r"relaxed bound (Lemma 4.2): $c_{\mathrm{in}}W + c_{\mathrm{test}}(1 + W/s)$, "
         r"$W = s + (1 + \log D)/\log(1/\alpha)$",
         r"unrelaxed bound (Remark 4.4): the same with $s/(1-\alpha^s)$ "
         r"in place of $s + 1/\log(1/\alpha)$",
@@ -1158,7 +1176,8 @@ def bstar_model(study: Study) -> list[Path]:
     names.extend(extra_names)
     title = (
         f"{labels['title']}: choosing $s$ at ${SIGMA} = {_fmt(sigma)}$ "
-        f"($c_{{test}}/c_{{in}} = {c_test / c_in:.2f}$, $\\alpha = {alpha:.3f}$)"
+        f"($c_{{\\mathrm{{test}}}}/c_{{\\mathrm{{in}}}} = {c_test / c_in:.2f}$, "
+        f"$\\alpha = {alpha:.3f}$)"
     )
     _figure_legend(fig, handles, names, 1, title)
     fig.tight_layout()
@@ -1229,7 +1248,7 @@ TRAJECTORY_LABELS = {
         sigma_star_ref="from $(\\alpha, C_0)$ of Richardson iteration",
         contour_field="distance",
         metric_field="distance",
-        metric_label=r"Distance $\|x_k - x^\star\|$",
+        metric_label=r"Distance $\|x_k - x^{\star}\|$",
         # J is an isometry, so ||B(x_k)|| = ||x_k - x*||: no separate residual row.
         residual_label=None,
         contour="contours of $\\|x - x^\\star\\|$, arrows along $-B(x)$",

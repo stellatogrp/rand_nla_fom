@@ -41,8 +41,9 @@ that sanity check the method (`slurm/sdp_sanity.slurm`, results in
 `results/sdp_v1/`, figures from `plots.sdp`); it found that this two-sided
 pair needs the whole space. `sdp_v2/` tries the one-sided pair (positive Ritz
 pairs for the point of the cone, the rest of the matrix as the subgradient)
-with its safeguard, a guard estimate and a Cholesky certificate. `sdp_v1` ran
-the package as archived in `releases/sdp_r1`.
+with its safeguard, a guard estimate and a Cholesky certificate, and `sdp_v3/`
+sweeps the rank of the planted solution and the matrix order with it.
+`sdp_v1` ran the package as archived in `releases/sdp_r1`.
 
 ## Results layout
 

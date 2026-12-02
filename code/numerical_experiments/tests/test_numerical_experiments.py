@@ -606,3 +606,26 @@ class ParameterAccountingTest(unittest.TestCase):
 
         samples = study.STUDY_CALIBRATION_REPETITIONS + 3
         self.assertAlmostEqual(plots._measurement_seconds(Costs()), samples * 3e-3)
+
+
+class LabelTest(unittest.TestCase):
+    """Equality chains stay in one math span, so every = is spaced alike."""
+
+    def test_stride_labels_keep_their_equalities_in_math(self):
+        both = plots._b_label(2, 2, 2)
+        self.assertEqual(
+            both,
+            r"$s = 2 = s^{\star}$ (Lemma 4.2)$= s^{\star}_{\mathrm{ex}}$ (Remark 4.4)",
+        )
+        self.assertEqual(
+            plots._without_citations(both),
+            r"$s = 2 = s^{\star} = s^{\star}_{\mathrm{ex}}$",
+        )
+        self.assertEqual(
+            plots._b_label(3, 2, 3), r"$s = 3 = s^{\star}_{\mathrm{ex}}$ (Remark 4.4)"
+        )
+        self.assertEqual(plots._b_label(5, 2, 3), "$s = 5$")
+        for label in (both, plots._without_citations(both), plots.SIGMASTAR):
+            self.assertNotIn(" $=", label)
+            self.assertNotIn("$$", label)
+            self.assertNotIn(r"^\star", label)
