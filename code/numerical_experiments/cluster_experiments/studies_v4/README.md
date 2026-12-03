@@ -71,12 +71,14 @@ parameter selection):
 - the oracle against the pilot distance, and every strategy against the
   near-exact inner solve.
 
-Sizing: one core, 4 GB, 8 hours per task (12 for the pilot), at most 8 at a
-time, as `inexact_osqp_v2`, whose tasks ran 2.3 to 3.5 hours on the same
-instances with more runs per instance (at most 1.8 GB reported); to be
-revised from the pilot's `stats`. The pilot is seed 0 of each study (tasks
-0, 10, and 20); its tasks belong to the campaign, and the rest leaves them
-out, since a seed already timed on one node is not resumed on another.
+Sizing: one core, 4 GB, 12 hours per task, at most 8 at a time. The pilot
+(seed 0 of each study, tasks 0, 10, and 20) ran 2 h 37 min (CG), 2 h 42 min
+(GMRES on the Schur complement), and 3 h 51 min (GMRES on the KKT system,
+2.3 GB reported) at 99% CPU efficiency. The 12 hours of the pilot are kept
+for the rest: identical runs took a median 1.7 times longer on a loaded node
+in `studies_v2`, and a seed that times out is rerun from scratch, since a
+seed already timed on one node is not resumed on another. The pilot's tasks
+belong to the campaign, and the rest leaves them out for the same reason.
 
 ```bash
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync up --config slurm/studies_v4.env --dry-run
@@ -86,7 +88,7 @@ python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/osqp_selectio
   --array 0,10,20 --job-name rnla-studies_v4 \
   --export STUDIES=studies_v4/studies.txt --export RESULTS=results/studies_v4
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/osqp_selection.slurm \
-  --config slurm/studies_v4.env --cpus 1 --mem 4G --time 08:00:00 \
+  --config slurm/studies_v4.env --cpus 1 --mem 4G --time 12:00:00 \
   --array 1-9,11-19,21-29%8 --job-name rnla-studies_v4 \
   --export STUDIES=studies_v4/studies.txt --export RESULTS=results/studies_v4
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync down --config slurm/studies_v4_results.env

@@ -112,6 +112,9 @@ QUANTITY_TITLES = {
     "total_seconds": "Seconds with selection",
 }
 OVERVIEW_ORDER = ("gmres_schur", "gmres_kkt", "cg_schur")
+# The share of an axis, from the left, that the marks of a row with a count of
+# converged instances may use; the count is written in the rest.
+COUNT_CLEAR = 0.78
 CONVERGENCE = (
     ("exact", "exact", "Near-exact inner solve"),
     ("apriori", "apriori", "A priori"),
@@ -186,10 +189,10 @@ def rho_tau_figure(directory: Path, runs: list[dict], seed: int | None) -> list[
         finite = values[np.isfinite(values)]
         low = math.floor(finite.min())
         levels = np.arange(low, low + 6.5, 0.5)
-        contours = left.contour(
+        # No inline labels: they would land on the counts of the grid pairs.
+        left.contour(
             lr, lt, values, levels=levels, colors=style.CONTOUR, linewidths=0.6
         )
-        left.clabel(contours, levels[::2], fmt="%g", fontsize=6, colors=style.INK)
     pairs = defaultdict(list)
     for r in grid:
         pairs[(_f(r, "rho"), _f(r, "tau"))].append(r)
@@ -203,16 +206,33 @@ def rho_tau_figure(directory: Path, runs: list[dict], seed: int | None) -> list[
     ringed = {min(medians, key=medians.get)} if medians else set()
     if start:
         ringed.add((_f(start[0], "rho"), _f(start[0], "tau")))
+    chosen = (
+        ("rho_tau_oracle", "rho_tau", False, r"$(\rho,\tau)$ rule, reference distance"),
+        ("rho_tau_pilot", "rho_tau", True, r"$(\rho,\tau)$ rule, pilot distance"),
+        ("joint_oracle", "joint", False, "Jointly, reference distance"),
+        ("joint_pilot", "joint", True, "Jointly, pilot distance"),
+    )
+    picked = [
+        (math.log10(_f(r, "rho")), math.log10(_f(r, "tau")))
+        for r in runs
+        if r["label"] in {label for label, *_ in chosen}
+    ]
     for rho, tau in pairs:
         x, y = math.log10(rho), math.log10(tau)
         if (rho, tau) in medians:
             _marker(left, x, y, "grid", markersize=3.5)
+            # The count sits above its pair, or beside it when chosen pairs
+            # are drawn just above.
+            beside = (rho, tau) not in ringed and any(
+                abs(px - x) < 0.35 and 0.0 < py - y < 0.8 for px, py in picked
+            )
             left.annotate(
                 f"{medians[(rho, tau)]:,.0f}",
                 (x, y),
                 textcoords="offset points",
-                xytext=(0, 8 if (rho, tau) in ringed else 4),
-                ha="center",
+                xytext=(-5, 0) if beside else (0, 8 if (rho, tau) in ringed else 4),
+                ha="right" if beside else "center",
+                va="center" if beside else "baseline",
                 fontsize=6,
                 color=style.INK,
             )
@@ -238,6 +258,17 @@ def rho_tau_figure(directory: Path, runs: list[dict], seed: int | None) -> list[
             label="Not converged on some instance",
         ),
     ]
+    if landscape:
+        handles.insert(
+            0,
+            Line2D(
+                [],
+                [],
+                color=style.CONTOUR,
+                linewidth=0.8,
+                label=r"Predicted $\mathcal{W}$, levels half a decade apart",
+            ),
+        )
     if medians:
         best = min(medians, key=medians.get)
         handles += left.plot(
@@ -263,12 +294,6 @@ def rho_tau_figure(directory: Path, runs: list[dict], seed: int | None) -> list[
             linestyle="none",
             label="A priori pair",
         )
-    chosen = (
-        ("rho_tau_oracle", "rho_tau", False, r"$(\rho,\tau)$ rule, reference distance"),
-        ("rho_tau_pilot", "rho_tau", True, r"$(\rho,\tau)$ rule, pilot distance"),
-        ("joint_oracle", "joint", False, "Jointly, reference distance"),
-        ("joint_pilot", "joint", True, "Jointly, pilot distance"),
-    )
     for label, strategy, hollow, name in chosen:
         rows = [r for r in runs if r["label"] == label]
         if rows:
@@ -310,7 +335,14 @@ def rho_tau_figure(directory: Path, runs: list[dict], seed: int | None) -> list[
     right.set_ylabel("Measured inner iterations")
     right.set_title("Prediction against measurement")
     fig.legend(handles=handles, loc="lower center", ncol=2, bbox_to_anchor=(0.5, 0.0))
-    fig.tight_layout(rect=(0, 0.04 + 0.045 * math.ceil(len(handles) / 2), 1, 1))
+    # The panels keep their height: a legend of more than four rows makes the
+    # figure taller by its extra rows.
+    rows = math.ceil(len(handles) / 2)
+    width, height = fig.get_size_inches()
+    extra = 0.18 * max(0, rows - 4)
+    fig.set_size_inches(width, height + extra)
+    bottom = (0.04 + 0.045 * min(rows, 4)) * height + extra
+    fig.tight_layout(rect=(0, bottom / (height + extra), 1, 1))
     return style.save(fig, directory / "rho_tau")
 
 
@@ -339,6 +371,7 @@ def _collect(ratios: list[dict], quantity: str) -> dict:
 def _block(ax, rows, cells: dict, names: bool) -> None:
     """One block of rows in one quantity: median and range of the paired ratios."""
     shown = [row for row in rows if any(cells.get(k, {}).get("ran") for k in row[2])]
+    counted = []  # the rightmost mark of every row that carries a count
     for i, (_, strategy, labels) in enumerate(shown):
         y = len(shown) - 1 - i
         color, _ = STRATEGY[strategy]
@@ -387,8 +420,12 @@ def _block(ax, rows, cells: dict, names: bool) -> None:
                     fontsize=5.5,
                     color=style.INK,
                 )
+                counted += values + cell["lower"]
     ax.axvline(1.0, color=style.MUTED, linewidth=0.8, linestyle="--", zorder=0)
     ax.set_xscale("log")
+    low, high = ax.get_xlim()
+    if counted:  # the counts sit at the right edge: keep the marks clear of them
+        ax.set_xlim(low, max(high, low * (max(counted) / low) ** (1 / COUNT_CLEAR)))
     low, high = ax.get_xlim()
     if high / low < 3.0:  # keep at least the ticks 0.5, 1, 2 in view
         ax.set_xlim(min(low, 0.6), max(high, 1.7))
