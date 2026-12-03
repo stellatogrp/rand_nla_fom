@@ -59,6 +59,18 @@ results in `results/inexact_osqp_v2/`, tables from `inexact_osqp.summarize`,
 figures from `plots.inexact_osqp`); `inexact_osqp_v1/` piloted the code
 before the review.
 
+## Parameter selection for inexact OSQP
+
+[`osqp_selection/`](osqp_selection/README.md) measures, on the same LASSO
+instances and with the method of `inexact_osqp/` unchanged, what choosing
+the parameters beforehand buys: the pair `(rho, tau)` from the paper's work
+bound against pairs fixed a priori (the unit pair, OSQP's defaults, a grid),
+and `(rho, tau, sigma, s)` chosen separately (one rule each), by alternating
+the rules, or jointly (one minimization of the cost bound), each run timed
+three times with its selection time charged. `studies_v4/` is its campaign
+(`slurm/osqp_selection.slurm`, results in `results/studies_v4/`, tables from
+`osqp_selection.summarize`, figures from `plots.osqp_selection`).
+
 ## Results layout
 
 The results of the earlier pipeline (`experiments.run`, one directory per task
