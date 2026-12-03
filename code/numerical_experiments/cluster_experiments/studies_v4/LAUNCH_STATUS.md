@@ -66,4 +66,23 @@ The user reopened the ssh session and asked for the pilot. `doctor` passed
 full, 120 GB free; this campaign writes CSV tables only). The dry-run of
 `sync up --config slurm/studies_v4.env` listed 11 files, all new and all of
 this campaign (`osqp_selection/`, `studies_v4/`, `slurm/osqp_selection.slurm`,
-`slurm/studies_v4.env`, `slurm/studies_v4_results.env`).
+`slurm/studies_v4.env`, `slurm/studies_v4_results.env`). `sync up`
+transferred them and this file (code at commit `dc9a87b`). `sbatch
+--test-only` passed (estimated start 2026-12-06 23:34 on `della-r3c4n15`,
+partition `cpu`; the estimates of the earlier pilots were days late for jobs
+that started within minutes).
+
+| Job | What | Array | Memory, time |
+| --- | --- | --- | --- |
+| 18897503 | pilot: seed 0 of each study | `0,10,20` | 4 GB, 12:00 |
+
+The pilot's tasks write to `results/studies_v4/` like the rest of the
+campaign, so they are not rerun. The other 27 tasks wait for the pilot's
+`stats`, a check of its tables (and of `source_sha256` in its
+`settings.json` against the local `osqp_selection.run.source_hash()`), and
+the user's agreement; `README.md` has the command, with
+`--array 1-9,11-19,21-29%8`.
+
+Next: `watch 18897503` (a monitor is running); when it completes, `stats`
+of each task, `sync down --config slurm/studies_v4_results.env`,
+`osqp_selection.summarize`, and `plots.osqp_selection`.
