@@ -189,3 +189,22 @@ Next, on the user's agreement: `sync up --dry-run` (expected: documents
 only), `submit` of `--array 1-9,11-19,21-29%8` (test-only, then `--yes`), a
 monitor on the job, and after it `stats` of a few tasks, `sync down`, the
 summary, and the figures.
+
+## 2026-12-03: the other 27 tasks submitted
+
+The pilot's record and `README.md` were uploaded (two documents; code at
+commit `cf57981`, sources unchanged). `sbatch --test-only` of the rest passed
+(estimated start 2026-12-06 05:58 on `della-h12n18`, partition `cpu`). The
+user agreed to the submission ("go ahead and submit the remaining 27
+tasks"). A last `sync up --dry-run` transferred nothing.
+
+| Job | What | Array | Memory, time |
+| --- | --- | --- | --- |
+| 18897503 | pilot: seed 0 of each study (complete) | `0,10,20` | 4 GB, 12:00 |
+| 18915472 | seeds 1 to 9 of each study | `1-9,11-19,21-29%8` | 4 GB, 12:00 |
+
+Next: `watch 18915472` (a monitor is running); when it completes, `stats`
+of a few tasks of each study, `sync down --config
+slurm/studies_v4_results.env`, `osqp_selection.summarize`, and
+`plots.osqp_selection`. The sources of `osqp_selection/` and `inexact_osqp/`
+stay as they are until then: every study stores their hash.
