@@ -45,6 +45,20 @@ with its safeguard, a guard estimate and a Cholesky certificate, and `sdp_v3/`
 sweeps the rank of the planted solution and the matrix order with it.
 `sdp_v1` ran the package as archived in `releases/sdp_r1`.
 
+## Inexact OSQP on the LASSO
+
+[`inexact_osqp/`](inexact_osqp/README.md) implements the OSQP subsection of
+the paper (`sec:osqp`): OSQP's iteration reordered so that the quadratic
+(KKT) solve is the inexact one, with the relative error test, GMRES on the
+rescaled KKT system or GMRES, CG, or Nystrom-PCG on its Schur complement,
+and the heuristics for `(rho, tau)`, `sigma`, and the stride. It runs on the
+LASSO instances of `studies_v1`/`studies_v2` (built by `studies/problems.py`),
+on which OSQP's own direct solve fails to factorize. `inexact_osqp_v2/` is
+its campaign with the reviewed measurements (`slurm/inexact_osqp.slurm`,
+results in `results/inexact_osqp_v2/`, tables from `inexact_osqp.summarize`,
+figures from `plots.inexact_osqp`); `inexact_osqp_v1/` piloted the code
+before the review.
+
 ## Results layout
 
 The results of the earlier pipeline (`experiments.run`, one directory per task
