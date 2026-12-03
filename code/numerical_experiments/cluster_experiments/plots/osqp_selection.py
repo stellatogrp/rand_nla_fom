@@ -111,6 +111,7 @@ QUANTITY_TITLES = {
     "seconds": "Seconds",
     "total_seconds": "Seconds with selection",
 }
+OVERVIEW_ORDER = ("gmres_schur", "gmres_kkt", "cg_schur")
 CONVERGENCE = (
     ("exact", "exact", "Near-exact inner solve"),
     ("apriori", "apriori", "A priori"),
@@ -454,7 +455,8 @@ def _columns(fig, columns: list[tuple[str, dict]], footer: str) -> None:
         axes[0, j].set_title(title)
     fig.supxlabel(footer, fontsize=8, y=0.06)
     _legend(fig, 0.0)
-    fig.subplots_adjust(left=0.27, right=0.985, top=0.93, bottom=0.22)
+    tall = any("\n" in title for title, _ in columns)
+    fig.subplots_adjust(left=0.27, right=0.985, top=0.9 if tall else 0.93, bottom=0.22)
 
 
 def _footer(studies: list[list[dict]], quantity: str = "") -> str:
@@ -487,10 +489,21 @@ def overview(results: Path, studies: list[tuple[list[dict], list[dict]]]) -> lis
     studies = [s for s in studies if any(r["label"] == "apriori" for r in s[0])]
     if not studies:
         return []
+    # The campaign's order of inner solvers, whatever the directories are named.
+    studies.sort(
+        key=lambda s: (
+            OVERVIEW_ORDER.index(s[0][0]["solver"])
+            if s[0][0]["solver"] in OVERVIEW_ORDER
+            else len(OVERVIEW_ORDER),
+            s[0][0]["study"],
+        )
+    )
     fig = style.plt.figure(figsize=(style.TEXT_WIDTH, 4.3))
     columns = [
         (
-            SOLVER_NAMES.get(runs[0]["solver"], runs[0]["solver"]),
+            SOLVER_NAMES.get(runs[0]["solver"], runs[0]["solver"]).replace(
+                " on the ", " on the\n"
+            ),
             _collect(ratios, "total_seconds"),
         )
         for runs, ratios in studies

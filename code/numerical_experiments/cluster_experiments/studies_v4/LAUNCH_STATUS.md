@@ -53,11 +53,17 @@ same counts and times 16% and 18% apart.
   0.91), and the runs are slower than at 1.6 (1.4 and 1.2 times the joint
   choice).
 
-`small_gmres_kkt` was still running its grid when the pilot was submitted;
-its strategy rounds were complete: the rule's pair `(0.506, 1.98)` takes
-more inner iterations than the a priori pair (973 against 591), and the
-joint choice `(0.561, 1.78, 0.0327, 9)` more still (2,054), as the earlier
-campaign found for the rule with this solver.
+`small_gmres_kkt` (74 timings; its grid finished after the pilot was
+submitted): the same outcomes and checks (every strategy converged, the same
+3 grid pairs stop at 50,000 outer iterations, no check failed). Here the
+bound misleads: the rule's pair `(0.506, 1.98)` takes 1.65 times the inner
+iterations of the a priori pair (973 against 591), which is again the best
+grid pair, and the choices of all parameters more still (separately
+`(0.506, 1.98, 0.0405, 8)`, 2,170; jointly `(0.561, 1.78, 0.0327, 9)`,
+2,054; about twice the a priori time), as the earlier campaign found for the
+rule with this solver. With `theta` free (0.75) the joint choice improves
+(1,367) and stays above the a priori run. OSQP's default pair needs 16,109
+inner iterations (27 times).
 
 ## 2026-12-03: uploaded; pilot submitted
 
