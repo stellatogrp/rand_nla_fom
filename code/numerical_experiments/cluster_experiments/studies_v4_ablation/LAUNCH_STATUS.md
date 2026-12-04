@@ -235,3 +235,88 @@ complement), `_10` (GMRES on the KKT system), and `_20` (CG on the Schur
 complement), seed 0 of each, results in `results/studies_v4_ablation` on
 Della. The campaign's files on Della are frozen until the job ends. The
 other 27 tasks are not submitted; they need the user's approval again.
+
+## 2026-12-04: pilot complete and checked (job 18998722)
+
+All three tasks COMPLETED with exit 0 (submitted 16:02, done 16:20); the
+error logs are empty.
+
+| Task | Study | Node (CPU) | Elapsed of 03:00 | Memory reported | CPU | `stats` suggests |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | `full_gmres_schur` | `della-i13n24` (Xeon Gold 6242R, 3.10 GHz) | 00:18:01 | 900 MB | 99% | `--time=00:30:00` |
+| 10 | `full_gmres_kkt` | `della-h17n11` (EPYC 9654) | 00:15:17 | 1.2 GB | 99% | `--time=00:25:00` |
+| 20 | `full_cg_schur` | `della-h17n11` (EPYC 9654) | 00:05:35 | 709 MB | 98% | `--time=00:10:00` |
+
+Results synced to `results/studies_v4_ablation/` (gitignored) and
+summarized there (`ablation.csv`, `effects.csv`, `steps.csv`, the two
+figures). Checks, the same as for the workstation run:
+
+- 54 run timings per task: every run converged with the certificate, and
+  every repeat retraced its first timing. No variant failed (PROPACK: 651
+  products, relative error 1.2e-15).
+- The settings store source hash `f2a5e47d94e4...`: the code of the
+  workstation run. Each instance is seed 0 of `studies_v4` (`||D||` and
+  `lambda` to `1e-12`, the same pilot counts: 36/113, 35/234, 35/111).
+- Each task ran on one node, the three tasks on two CPU models, as in
+  `studies_v4` (no node constraint; every comparison is within a task).
+- Timing noise is larger than on the workstation. The ratio of the largest
+  to the smallest of a run's three timings has median 1.023, 1.257, and
+  1.041 and maximum 1.314, 1.387, and 1.130. On the KKT task the first round
+  was uniformly slower (1.25 times the later two, which agree to 3%), while
+  task 20 shared its node; the median of three is then a later round. On
+  task 0 the node's speed changed inside the rounds (the a priori run took
+  14.7, 13.4, and 17.6 s), so that task's ratios are the least certain.
+
+Seed 0, selection and run together relative to the a priori run of the same
+instance, on Della and (in parentheses) on the workstation's seed 0:
+
+| Variant | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| baseline | 2.19 (2.23) | 3.18 (3.13) | 2.28 (2.24) |
+| 1: `calibration_short` | 1.63 (1.72) | 2.80 (2.80) | 1.90 (1.78) |
+| 1: `calibration_none` | 1.56 (1.69) | 2.74 (2.74) | 1.76 (1.72) |
+| 2: `norm_loose` | 1.85 (1.61) | 2.86 (2.82) | 1.72 (1.67) |
+| 3: `pilot_loose` | 2.00 (2.00) | 2.82 (2.83) | 2.17 (2.04) |
+| 4: `warm_start` | 1.83 (1.92) | 2.46 (2.42) | 1.97 (1.95) |
+| 5: `stride_alone` | 1.97 (2.04) | 2.06 (2.00) | 2.01 (1.99) |
+| 7: `norm_propack` | 2.00 (1.93) | 3.02 (2.95) | 1.93 (1.98) |
+| 1, 2, 3: `combined` | 1.07 (0.95) | 2.40 (2.22) | 1.06 (0.99) |
+| 6: `path_reuse_all`, 0.3 | 0.79 (0.80) | 1.40 (1.37) | 0.88 (0.87) |
+| 6: `path_reuse_all`, 3 | 0.69 (0.73) | 2.18 (1.96) | 0.65 (0.66) |
+| 6: `path_reuse_all`, 10 | 0.72 (0.72) | 2.29 (2.25) | 0.71 (0.70) |
+| `path_fresh`, 10 | 5.41 (5.18) | 2.59 (2.32) | 5.41 (5.39) |
+
+The a priori run takes 14.7 s, 8.2 s, and 5.0 s (workstation: 3.0 s, 5.3 s,
+2.5 s); the two Schur tasks ran on different CPU models, so their seconds
+are not comparable with each other.
+
+What one seed shows:
+
+- The conclusions of the workstation run hold on this seed: no single
+  option brings the total below the a priori run, the run on the KKT system
+  stays about twice the a priori run whatever the selection costs, and the
+  reused choice pays on the Schur complement. One point is open: `combined`
+  is 1.07 and 1.06 on the Schur complement here, above the a priori run,
+  against 0.95 and 0.99 on the workstation. Whether the three cheaper steps
+  together pay on Della needs the other seeds.
+- The steps' shares, and with them the ranking of the options, depend on
+  the CPU model. On the Xeon (task 0) the norm is 0.37 of the a priori run,
+  the pilot run 0.31, and the calibration 0.63; on the EPYC (task 20) 0.66,
+  0.34, and 0.52, close to the workstation. So option 2 saves less and
+  option 1 more on the Xeon: `norm_loose` is 0.85 of the baseline's total on
+  task 0 (workstation 0.72) and `calibration_none` 0.71 (0.76), which makes
+  the calibration, not the norm, the largest single saving there.
+- At 10 times `lambda` the freshly chosen parameters are again several
+  times slower than the a priori run on the Schur complement (run 4.3 and
+  3.9 times), and the reused choice is not (0.72 and 0.71).
+
+Sizing for the other 27 tasks: the longest pilot task took 18 minutes of the
+3 hours asked. Validated with `--test-only` on 2026-12-04 (not submitted;
+needs the user's approval), with the throttle of `studies_v4`:
+
+```bash
+python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/osqp_ablation.slurm \
+  --config slurm/studies_v4_ablation.env --cpus 1 --mem 4G --time 02:00:00 \
+  --array '1-9,11-19,21-29%8' --job-name rnla-studies_v4_abl \
+  --export STUDIES=studies_v4_ablation/studies.txt --export RESULTS=results/studies_v4_ablation
+```
