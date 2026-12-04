@@ -29,7 +29,8 @@ as before.
 All 30 tasks of `studies.txt` (10 seeds for each of the three inner solvers)
 on one laptop (Apple M5 Max, one BLAS thread, numpy 2.5.4, scipy 1.18.1),
 results in `results/studies_v4_ablation_laptop/` (gitignored). Each instance
-is the 40,000 by 20,000 design of `studies_v4` with the same seed.
+is the 100,000 by 50,000 design of `studies_v4` (20 entries per row) with
+the same seed.
 
 - 540 run timings per study, 1,620 in all: every run converged by the common
   KKT test with the certificate at `1e-8`, and every repeat retraced the
