@@ -241,8 +241,12 @@ def solve(
     gate_eps: float | None = None,
     restart: int = solvers.RESTART,
     kkt_every: int = 1,
+    start: tuple[Array, Array, Array, Array] | None = None,
 ) -> Trace:
     """Run inexact OSQP from ``W_0 = 0`` (see the module docstring).
+
+    ``start = (w_x, w_z, x, nu)`` replaces the zero state and the zero first
+    inner iterate (copied, never modified); without it nothing changes.
 
     With ``gate_eps``, the common KKT test of every method (``kkt_test``,
     both residuals ``<= gate_eps``) decides convergence, evaluated at a
@@ -266,6 +270,10 @@ def solve(
     n, mc = qp.n, qp.mc
     w_x, w_z = np.zeros(n), np.zeros(mc)
     x, nu = np.zeros(n), np.zeros(mc)
+    if start is not None:
+        w_x, w_z, x, nu = (np.array(v, dtype=float) for v in start)
+        if (w_x.shape, w_z.shape, x.shape, nu.shape) != ((n,), (mc,), (n,), (mc,)):
+            raise ValueError("start must be (w_x, w_z, x, nu) of sizes n, mc, n, mc")
     updates_done = 0
     if min(kkt_every, stride, max_outer, max_inner, max_inner_per_outer) < 1:
         raise ValueError("kkt_every, stride, and the budgets must be positive")

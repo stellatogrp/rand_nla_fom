@@ -1,0 +1,225 @@
+# studies_v4_ablation launch status
+
+## 2026-12-04: run on one workstation; Della submission staged, not submitted
+
+The user asked on 2026-12-03 for an ablation of the seven ways to make the
+parameter selection of `studies_v4` cheaper, one at a time (`README.md` has
+the design). The code is the new package `../osqp_ablation/` on top of
+`../osqp_selection/` and `../inexact_osqp/`; `inexact_osqp/drs.py` gained
+the optional argument `start` (option 4), nothing else changed.
+
+Checks: `ruff check .` and `ruff format --check .` pass;
+`tests/test_osqp_ablation.py` gives 18 passed and, with
+`tests/test_osqp_selection.py`, 52 passed. The whole suite gives 595 passed,
+1 skipped, and 5 failed: the seal tests of `studies_v1` to `studies_v3` and
+of `regression_v1`, which need gitignored archives that a fresh git worktree
+does not have; they failed the same way before this work.
+
+Source hashes. The ablation's settings store `f2a5e47d94e4...`, equal to the
+current sources. With `start` in `drs.py` the current hash of
+`osqp_selection` is `4b13337c881c...`; the settings of `studies_v4` store
+`903fc58315cc...` (the same holds for `inexact_osqp_v2`). Both campaigns are
+complete. A rerun of a seed into their results directories is now refused
+(a study is one set of sources, and `--force` does not change that): it
+needs another `--name`. A run without `start` executes the same statements
+as before.
+
+### What ran
+
+All 30 tasks of `studies.txt` (10 seeds for each of the three inner solvers)
+on one laptop (Apple M5 Max, one BLAS thread, numpy 2.5.4, scipy 1.18.1),
+results in `results/studies_v4_ablation_laptop/` (gitignored). Each instance
+is the 40,000 by 20,000 design of `studies_v4` with the same seed.
+
+- 540 run timings per study, 1,620 in all: every run converged by the common
+  KKT test with the certificate at `1e-8`, and every repeat retraced the
+  counts of its first timing. No variant failed (PROPACK at iteration limit
+  1,000 returned on all 30 instances).
+- The instances are those of `studies_v4`: on all 30 seeds `||D||` and
+  `lambda` agree to `1e-12` relative and the pilot run takes the same outer
+  and inner iterations.
+- One host. The ratio of the largest to the smallest of a run's three
+  timings has median 1.024, 1.006, and 1.027 (GMRES on the Schur complement,
+  GMRES on the KKT system, CG on the Schur complement), 90th percentile
+  1.071, 1.091, and 1.068, and maximum 1.160, 1.202, and 1.134.
+- The three studies ran at the same time for the first half hour, and the
+  test suite ran during part of the KKT study. Every comparison is a ratio
+  within one instance and one process, of medians of three timings taken
+  round after round, so this affects the seconds more than the ratios.
+
+The a priori run takes 2.98 s, 4.97 s, and 2.73 s here (median over the
+seeds), about a fifth of its time on Della in `studies_v4` (15.1 s, 25.2 s,
+12.4 s).
+
+### Results
+
+All numbers are medians over the 10 seeds with the range in brackets where
+given; the three columns are GMRES on the Schur complement, GMRES on the KKT
+system, and CG on the Schur complement. "Selection", "run", and "total" are
+seconds divided by the seconds of the a priori run of the same instance; the
+last column divides the variant's total by the baseline's total.
+
+The steps (seconds, and share of the a priori run):
+
+| Step | GMRES, Schur | GMRES, KKT | CG, Schur | Returns |
+| --- | --- | --- | --- | --- |
+| Norm, ARPACK to machine precision | 1.84 (0.61) | 1.45 (0.31) | 1.84 (0.64) | 1,203 products |
+| Norm, ARPACK at tolerance 0.1 | 0.096 (0.031) | 0.077 (0.016) | 0.088 (0.032) | 63 products, within 0.13% before the 5% inflation |
+| Norm, PROPACK, limit 1,000 | 0.92 (0.31) | 0.84 (0.17) | 0.88 (0.32) | 651 products, relative error 5e-16 |
+| Pilot run to 1e-2 | 1.00 (0.33) | 1.72 (0.35) | 0.92 (0.33) | 36 outer; 113, 237, 113 inner |
+| Pilot run to 1 | 0.37 (0.12) | 0.65 (0.14) | 0.35 (0.12) | 13 outer; 42, 89, 44 inner |
+| Calibration, 30 samples of 10 | 1.58 (0.52) | 1.53 (0.32) | 1.39 (0.50) | `c_test / c_in` 1.09, 0.92, 1.14 |
+| Calibration, 5 samples of 3 | 0.19 (0.062) | 0.17 (0.035) | 0.17 (0.062) | `c_test / c_in` 1.07, 0.91, 1.14 |
+
+Selection, relative to the a priori run:
+
+| Variant | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| baseline | 1.48 [1.33, 1.59] | 0.98 [0.94, 1.06] | 1.49 [1.34, 1.57] |
+| 1: `calibration_short` | 1.01 [0.90, 1.09] | 0.70 [0.67, 0.76] | 1.04 [0.93, 1.10] |
+| 1: `calibration_none` | 0.95 [0.85, 1.02] | 0.67 [0.63, 0.72] | 0.98 [0.88, 1.04] |
+| 2: `norm_loose` | 0.89 [0.80, 0.95] | 0.68 [0.67, 0.74] | 0.87 [0.79, 0.92] |
+| 3: `pilot_loose` | 1.27 [1.14, 1.37] | 0.77 [0.72, 0.83] | 1.29 [1.16, 1.36] |
+| 4: `warm_start` | 1.48 [1.33, 1.59] | 0.98 [0.94, 1.06] | 1.49 [1.34, 1.57] |
+| 5: `stride_alone` | 1.14 [1.02, 1.24] | 0.63 [0.60, 0.69] | 1.16 [1.04, 1.23] |
+| 7: `norm_propack` | 1.17 [1.05, 1.23] | 0.82 [0.82, 0.91] | 1.16 [1.04, 1.22] |
+| 1, 2, 3: `combined` | 0.21 [0.19, 0.24] | 0.19 [0.17, 0.20] | 0.22 [0.20, 0.23] |
+
+Run, relative to the a priori run:
+
+| Variant | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| baseline | 0.75 [0.65, 0.80] | 1.82 [1.80, 2.07] | 0.74 [0.68, 0.77] |
+| 1: `calibration_short` | 0.73 [0.66, 0.78] | 1.82 [1.64, 2.05] | 0.74 [0.69, 0.78] |
+| 1: `calibration_none` | 0.74 [0.65, 0.77] | 1.83 [1.77, 2.04] | 0.75 [0.66, 0.77] |
+| 2: `norm_loose` | 0.74 [0.65, 0.76] | 1.92 [1.81, 2.11] | 0.75 [0.66, 0.84] |
+| 3: `pilot_loose` | 0.75 [0.67, 0.77] | 1.81 [1.72, 2.02] | 0.74 [0.67, 0.77] |
+| 4: `warm_start` | 0.44 [0.38, 0.47] | 1.23 [1.16, 1.35] | 0.45 [0.40, 0.46] |
+| 5: `stride_alone` | 0.85 [0.76, 0.91] | 1.11 [0.98, 1.31] | 0.75 [0.68, 0.85] |
+| 7: `norm_propack` | 0.75 [0.65, 0.80] | 1.82 [1.80, 2.07] | 0.74 [0.68, 0.77] |
+| 1, 2, 3: `combined` | 0.75 [0.64, 0.79] | 1.91 [1.64, 2.11] | 0.74 [0.67, 0.78] |
+
+Selection and run together, relative to the a priori run, and (last three
+columns) relative to the baseline:
+
+| Variant | GMRES, Schur | GMRES, KKT | CG, Schur | vs baseline: GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 2.23 [1.98, 2.39] | 2.79 [2.74, 3.13] | 2.25 [2.02, 2.33] | 1 | 1 | 1 |
+| 1: `calibration_short` | 1.75 [1.57, 1.87] | 2.50 [2.35, 2.80] | 1.79 [1.62, 1.89] | 0.79 | 0.90 | 0.80 |
+| 1: `calibration_none` | 1.70 [1.50, 1.77] | 2.48 [2.43, 2.75] | 1.74 [1.54, 1.81] | 0.76 | 0.89 | 0.77 |
+| 2: `norm_loose` | 1.63 [1.46, 1.70] | 2.59 [2.50, 2.85] | 1.63 [1.46, 1.76] | 0.74 | 0.91 | 0.72 |
+| 3: `pilot_loose` | 2.02 [1.80, 2.12] | 2.56 [2.50, 2.83] | 2.03 [1.83, 2.12] | 0.91 | 0.92 | 0.91 |
+| 4: `warm_start` | 1.92 [1.72, 2.06] | 2.19 [2.13, 2.42] | 1.95 [1.76, 2.03] | 0.86 | 0.78 | 0.87 |
+| 5: `stride_alone` | 2.00 [1.79, 2.14] | 1.72 [1.62, 2.00] | 1.93 [1.73, 1.99] | 0.90 | 0.60 | 0.86 |
+| 7: `norm_propack` | 1.93 [1.70, 2.03] | 2.64 [2.62, 2.95] | 1.91 [1.72, 1.98] | 0.86 | 0.95 | 0.85 |
+| 1, 2, 3: `combined` | 0.96 [0.84, 1.02] | 2.09 [1.82, 2.31] | 0.96 [0.87, 1.01] | 0.43 | 0.73 | 0.43 |
+
+The total is below the a priori run on 9, 0, and 9 of the 10 seeds for
+`combined` and on no seed for every other variant.
+
+Chosen parameters `(rho, tau, sigma, s)`, median over the seeds: the
+baseline chooses `(1, 0.353, 0.017, 3)`, `(0.576, 1.74, 0.0329, 9)`, and
+`(1, 0.41, 0.0157, 3)`; the cheaper steps move the median `tau` by less than
+a tenth (0.327 to 0.366, 1.72 to 1.75, and 0.377 to 0.426) and the stride by
+at most one;
+`stride_alone` keeps `(1, 1, 0.1)` and takes `s = 2`, 12, and 3. Inner
+iterations relative to the a priori run: baseline 1.19, 3.12, and 1.22;
+`warm_start` 0.68, 2.09, and 0.71.
+
+Option 6, the same design with `lambda` times a factor. Total relative to
+the a priori run of that problem:
+
+| Factor | Variant | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- | --- |
+| 0.3 | `path_fresh` | 2.38 [2.16, 2.45] | 2.43 [2.19, 2.52] | 2.37 [2.17, 2.49] |
+| 0.3 | `path_reuse_setup` | 1.31 [1.21, 1.34] | 1.91 [1.74, 2.00] | 1.30 [1.17, 1.36] |
+| 0.3 | `path_reuse_all` | 0.83 [0.77, 0.96] | 1.40 [1.29, 1.46] | 0.85 [0.77, 0.95] |
+| 3 | `path_fresh` | 2.12 [2.01, 2.28] | 2.58 [2.38, 2.81] | 2.09 [1.98, 2.38] |
+| 3 | `path_reuse_setup` | 1.07 [0.97, 1.15] | 1.93 [1.76, 2.13] | 1.04 [0.98, 1.20] |
+| 3 | `path_reuse_all` | 0.66 [0.63, 0.73] | 2.02 [1.96, 2.13] | 0.66 [0.64, 0.72] |
+| 10 | `path_fresh` | 5.78 [5.09, 6.54] | 2.36 [2.10, 2.57] | 5.84 [5.31, 6.26] |
+| 10 | `path_reuse_setup` | 4.69 [3.96, 5.43] | 1.72 [1.49, 1.90] | 4.74 [4.18, 5.11] |
+| 10 | `path_reuse_all` | 0.69 [0.66, 0.72] | 2.20 [2.08, 2.26] | 0.70 [0.69, 0.78] |
+
+`path_reuse_all` is below the a priori run on 10, 0, and 10 of the 10 seeds
+at every factor. Its run against the run with freshly chosen parameters:
+1.01, 0.99, and 1.03 at factor 0.3; 0.92, 1.30, and 0.92 at 3; 0.16, 1.69,
+and 0.17 at 10.
+
+### What the results show
+
+- No single change brings selection plus run below the a priori run; the
+  three cheaper steps together do on the Schur complement, barely (0.96).
+  They cut the selection to 0.15 of the baseline's on the Schur complement
+  and 0.19 on the KKT system, and leave the run unchanged (1.00 to 1.02 of
+  the baseline's).
+- By total, on the Schur complement: loose norm (0.72 to 0.74 of the
+  baseline), no or short calibration (0.76 to 0.80), PROPACK and start from
+  the pilot's pair (0.85 to 0.87), stride alone (0.86 to 0.90), loose pilot
+  (0.91). On the KKT system: stride alone (0.60), start from the pilot's
+  pair (0.78), then the cheaper steps (0.89 to 0.95).
+- Options 1, 2, 3, and 7 only make a step cheaper; the choice, and so the
+  run, is the baseline's to within the timing noise. The calibration matters
+  least: without it (a check counted as one inner iteration) the stride is
+  the same and the run is 0.99 to 1.00 of the baseline's.
+- PROPACK (option 7) roughly halves the norm step at full precision (651
+  products against 1,203; 0.48 to 0.57 of ARPACK's seconds); the loose
+  ARPACK estimate cuts it by a factor of about 20.
+- Option 4 is the only one that shortens the run (0.59, 0.66, and 0.61 of
+  the baseline's); it leaves the selection as it is.
+- Option 5 gives up the choice of `(rho, tau, sigma)`. On the Schur
+  complement the run is then slower than the baseline's with GMRES (1.14)
+  and the same with CG (1.01); on the KKT system it is much faster (0.58),
+  because there the rule's `(rho, tau)` is worse than the a priori pair.
+- On the KKT system the run with chosen parameters takes 1.8 to 1.9 times
+  the a priori run in every variant but options 4 and 5, so a cheaper
+  selection does not help; the finding of `studies_v4` stands.
+- Option 6: reusing the choice of the instance on another `lambda` costs
+  nothing and gives 0.66 to 0.85 of the a priori run on the Schur complement
+  (all seeds, all three factors). Reusing only the norm and the costs still
+  leaves a pilot run and is above the a priori run at the median (1.04 to
+  1.31 at factors 0.3 and 3, and 4.7 at factor 10).
+- At 10 times `lambda` the freshly chosen parameters (`rho` about 10, `tau`
+  about 0.1) make the Schur runs 4.3 times slower than the a priori run (8 to
+  10 times the inner iterations), while the choice reused from `lambda`
+  gives 0.69 and 0.70: the rule fails on that problem. This is a finding
+  about the rule, outside the options asked for; it has not been
+  investigated.
+
+### Caveats
+
+- One laptop. On Della the steps have other shares of the a priori run: in
+  `studies_v4` the norm was 0.39, 0.21, and 0.42 (here 0.61, 0.31, 0.64) and
+  the whole selection 1.20, 0.94, and 1.22 (here 1.48, 0.98, 1.49), so the
+  norm options save less there. The staged Della run below would measure it.
+- The loose pilot tolerance is absolute. On a tiny instance (300 by 150, in
+  the tests) a pilot run to 1 stopped too early and the rule then chose
+  parameters with which the run hit the inner limit; at the campaign's size
+  its choice ran within 7% of the baseline's on all 30 instances (0.93 to
+  1.04). The tests use 0.1.
+- The loose norm is an estimate inflated by 5%, not a certified bound. Here
+  it was within 0.13% before the inflation on all 30 instances.
+- Option 4 keeps the choice of the cold start: the rules see the distance
+  from zero. A rule that used the shorter distance was not tried.
+- Options 4 and 5 were not combined with the cheaper steps; no number for
+  such a combination was measured.
+
+### Della: uploaded and validated, not submitted
+
+`sync up --config slurm/studies_v4_ablation.env` uploaded the ten files of
+the campaign (the three of `osqp_ablation/`, `inexact_osqp/drs.py`, the Slurm
+script and the two configs, and this directory). The test-only submit of the
+pilot (tasks 0, 10, 20: seed 0 of each inner solver) was accepted:
+
+```bash
+python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/osqp_ablation.slurm \
+  --config slurm/studies_v4_ablation.env --cpus 1 --mem 4G --time 03:00:00 \
+  --array 0,10,20 --job-name rnla-studies_v4_abl \
+  --export STUDIES=studies_v4_ablation/studies.txt --export RESULTS=results/studies_v4_ablation
+```
+
+Nothing is submitted: a submission needs the user's approval. Expected time
+of a task on Della, from the a priori times of `studies_v4` and the timings
+here (an estimate, not a measurement): 20 minutes on the Schur complement,
+60 to 75 minutes on the KKT system. The other 27 tasks
+(`--array 1-9,11-19,21-29`) follow the pilot's `stats`.
