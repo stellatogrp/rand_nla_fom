@@ -208,3 +208,122 @@ of a few tasks of each study, `sync down --config
 slurm/studies_v4_results.env`, `osqp_selection.summarize`, and
 `plots.osqp_selection`. The sources of `osqp_selection/` and `inexact_osqp/`
 stay as they are until then: every study stores their hash.
+
+## 2026-12-03: campaign complete
+
+Job 18915472 started within a minute (11:16) and ended at 22:31 with all 27
+tasks `COMPLETED`. The ssh session timed out once (the monitor ended with
+exit 3) and was reopened by the user; the job ran on. `stats` of two tasks
+per study (1 and 9, 14 and 17, 21 and 29): 2:44:17 and 1:29:06, 4:02:48 and
+4:05:01, 2:39:08 and 2:15:49 of 12 hours, at most 2.3 GB, 99% to 100% CPU
+efficiency. `sync down` brought the 30 seeds to `results/studies_v4/`;
+`osqp_selection.summarize` and `plots.osqp_selection` ran without a warning.
+`source_sha256` of all 33 `settings.json` (3 studies, 30 seeds) equals the
+local `osqp_selection.run.source_hash()`.
+
+The tasks ran on 21 nodes of five CPU models (Xeon Gold 6242 and 6242R,
+Platinum 8260 and 8380, EPYC 9654), every seed on one node; all comparisons
+are ratios within a seed.
+
+Checks (10 seeds per study, 2,056 timings):
+
+- every seed has its 25 grid pairs and all 16 other configurations; no
+  `error`; no repeat differs from its first timing in counts;
+- every run with chosen parameters, every a priori run at `(1, 1)`, and
+  every near-exact run at `(1, 1)` converged with the certificate on every
+  seed of every study;
+- the replays reproduce their runs; the decrease and outer-bound checks pass
+  on all 140 replayed runs of each study and the work bound on the 130
+  inexact ones; none failed;
+- the a priori run and its twin on the grid: median ratio in seconds 0.997,
+  0.995, and 0.995 over the seeds;
+- the three timings of a run: largest over smallest has median 1.03, 1.07,
+  and 1.05 over the runs of a study, 90th percentile 1.12, 1.16, and 1.15,
+  and maximum 1.37;
+- grid pairs converged within 600 s: 165, 150, and 162 of 250 (12 to 22 per
+  seed, more on the faster nodes);
+- GMRES on the KKT system at OSQP's default pair: the inexact run converged
+  on 2 of 10 seeds (both on EPYC nodes) and the near-exact one on none; the
+  ratios to that pair are bounds on the other seeds.
+
+Paired ratios to the a priori run of the same seed (`effects.csv`): median
+over the 10 seeds, smallest and largest in brackets. Order of the studies as
+in the overview figure. Choices are medians.
+
+Choosing `(rho, tau)` only (`sigma = 0.1`, `s = 1`):
+
+| | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| Rule's pair | `(1, 0.763)` | `(0.521, 1.92)` | `(1, 0.937)` |
+| Rule: inner iterations | 0.92 [0.84, 0.93] | 1.63 [1.54, 1.81] | 1.04 [0.89, 1.09] |
+| Rule: seconds | 0.91 [0.85, 0.93] | 1.60 [1.51, 1.95] | 1.02 [0.88, 1.14] |
+| Rule: seeds on which it is faster | 10 | 0 | 5 |
+| Rule: seconds with selection (reference; pilot distance) | 1.29; 1.60 | 1.86; 2.24 | 1.43; 1.80 |
+| OSQP's default pair `(0.1, 1e-6)`: seconds | 14.4 [12.6, 18.0] | 38.1 on the 2 seeds where it converged; at least 17.8 on each other | 14.5 [12.5, 15.6] |
+| Median grid pair: seconds | 25.0 [21.4, 27.8] | 21.4 [16.9, 24.6] on 8 seeds; at least 19.1 on each other | 26.2 [24.4, 29.2] |
+| Best grid pair, in hindsight: inner iterations | 1.00 [0.960, 1.00] | 1.00 [1.00, 1.00] | 1.00 [0.965, 1.00] |
+
+Choosing all parameters; seconds without the selection time unless stated:
+
+| | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| Separately: choice | `(1, 0.763, 0.0243, 3)` | `(0.521, 1.92, 0.0406, 8)` | `(1, 0.937, 0.0222, 3)` |
+| Alternating: choice | `(1, 0.414, 0.0192, 3)` | `(0.579, 1.73, 0.0368, 9)` | `(1, 0.482, 0.0176, 3 or 4)` |
+| Jointly: choice | `(1, 0.349, 0.0169, 3)` | `(0.576, 1.74, 0.0329, 9)` | `(1, 0.331, 0.0144, 4)` |
+| `sigma*` alone | 1.04 [0.92, 1.23] | 1.05 [0.95, 1.22] | 1.04 [0.93, 1.18] |
+| `s*` alone | 0.75 [0.67, 0.86] | 1.24 [1.10, 1.42] | 0.73 [0.66, 0.81] |
+| Separately | 0.78 [0.69, 0.80] | 2.10 [1.73, 2.59] | 0.78 [0.72, 0.82] |
+| Alternating | 0.72 [0.65, 0.76] | 1.95 [1.70, 2.22] | 0.69 [0.64, 0.76] |
+| Jointly | 0.75 [0.64, 0.79] | 1.94 [1.80, 2.26] | 0.76 [0.65, 0.81] |
+| Jointly, `theta` free (median `theta`) | 1.00 [0.81, 1.06] (0.90) | 1.35 [1.28, 1.60] (0.74) | 0.93 [0.81, 0.97] (0.91) |
+| Near-exact inner solve | 2.84 [2.57, 3.15] | 7.15 [5.97, 8.21] | 2.59 [2.35, 2.75] |
+| Jointly over separately (seeds faster) | 0.95 [0.90, 1.00] (10) | 0.96 [0.87, 1.12] (8) | 0.95 [0.89, 1.02] (6) |
+| Jointly over alternating (seeds faster) | 1.02 [1.00, 1.07] (2) | 1.01 [0.94, 1.14] (3) | 1.07 [1.01, 1.15] (0) |
+| Alternating over separately (seeds faster) | 0.93 [0.89, 0.96] (10) | 0.94 [0.86, 0.99] (10) | 0.90 [0.83, 0.94] (10) |
+| Inner iterations: separately, alternating, jointly | 1.19, 1.17, 1.19 | 3.52, 3.20, 3.12 | 1.21, 1.20, 1.49 |
+| Matrix-vector products: separately, alternating, jointly | 0.80, 0.75, 0.76 | 2.02, 1.79, 1.75 | 0.83, 0.78, 0.87 |
+| With selection, pilot distance: separately, alternating, jointly | 1.98, 1.91, 1.93 | 3.04, 2.94, 2.93 | 1.98, 1.93, 1.99 |
+
+What the campaign shows:
+
+- `(rho, tau)` beforehand against a priori. The unit pair is the best of the
+  25 grid pairs in inner iterations on 6, 10, and 6 of the 10 seeds and
+  within 5% of it on the others. Against it the rule saves 9% of the time
+  with GMRES on the Schur complement (all 10 seeds), nothing with CG (faster
+  on 5 seeds, slower on 5), and costs 60% on the KKT system (all 10), where
+  the bound misleads as in `inexact_osqp_v2`. Against a pair fixed without
+  knowledge of the
+  problem the rule is 14 to 29 times faster on the Schur complement in the
+  median (OSQP's default pair and the median grid pair), and at least 10
+  times faster on every seed of the KKT system.
+- Separately, alternating, jointly. On the Schur complement the three are
+  faster than the a priori run on every seed, by 22% to 31% in the median,
+  with more inner iterations and fewer matrix-vector products and outer
+  iterations. Most of
+  that is the stride (`s*` alone: 0.75 and 0.73). Jointly is 5% faster than
+  separately (10 and 6 of 10 seeds) and alternating as fast as jointly or
+  faster (by 2% and 7%). These differences are of the size of the timing
+  spread of one run; the ranges over the seeds are in the table. On the KKT
+  system every choice is about twice as slow as the a priori run, jointly
+  and alternating 4% to 6% less so than separately.
+- With `theta` free the bound prefers under-relaxation (0.74 to 0.91), which
+  is slower than `theta = 1.6` on the Schur complement (1.32 and 1.22 times
+  the joint choice) and faster on the KKT system (0.69 times), still 1.35
+  times the a priori run.
+- The selection time. `||D||`, the pilot run, and the calibration take a
+  median 18, 24, and 15 s together, against a priori runs of 15, 25, and
+  12 s, so with it charged every chosen configuration is slower than the a
+  priori run on every seed (1.3 to 3.0 times in the median). The reference
+  and the pilot distance give the same choice to three digits and the same
+  counts; the pilot run adds 15% to 24%.
+- The rank correlation of the predicted work with the measured inner
+  iterations over the converged grid pairs has median 0.71, 0.45, and 0.74,
+  and that of the cost bound with the measured seconds over the inexact runs
+  0.91, 0.65, and 0.91.
+
+The hindsight row "best grid pair" in seconds (0.91, 1.00, and 0.95) is the
+smallest of 25 single timings against the median of three, so it is biased
+low; the row in inner iterations is exact.
+
+Figures in `results/studies_v4/`: `overview.{png,pdf}` and, per study,
+`rho_tau`, `strategies`, and `convergence`; all were inspected.

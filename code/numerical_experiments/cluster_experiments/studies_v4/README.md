@@ -107,4 +107,5 @@ are already on Della. Every study records the SHA-256 of the sources it ran
 
 A task that times out resumes where it stopped only on the same node
 (timing environment); elsewhere, resubmit it with `--export EXTRA=--force`,
-which reruns its seed from scratch. Launch record: `LAUNCH_STATUS.md`.
+which reruns its seed from scratch. Launch record and results (the campaign
+completed on 2026-12-03, 10 seeds per study): `LAUNCH_STATUS.md`.
