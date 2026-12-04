@@ -320,3 +320,12 @@ python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/osqp_ablation
   --array '1-9,11-19,21-29%8' --job-name rnla-studies_v4_abl \
   --export STUDIES=studies_v4_ablation/studies.txt --export RESULTS=results/studies_v4_ablation
 ```
+
+## 2026-12-04: the other 27 tasks submitted (job 18999809)
+
+The user approved them on 2026-12-04 ("Run the other seeds as well"). The
+worktree was clean at commit `5615a16` and `sync up --dry-run` transferred
+nothing. Submitted with the command above and `--yes`: job 18999809, tasks
+1-9, 11-19, and 21-29 (seeds 1 to 9 of each inner solver), at most 8 at a
+time, results in `results/studies_v4_ablation` on Della next to the pilot's.
+The campaign's files on Della are frozen until the job ends.
