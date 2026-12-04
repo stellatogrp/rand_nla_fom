@@ -224,3 +224,14 @@ of a task on Della, from the a priori times of `studies_v4` and the timings
 here (an estimate, not a measurement): 20 minutes on the Schur complement,
 60 to 75 minutes on the KKT system. The other 27 tasks
 (`--array 1-9,11-19,21-29`) follow the pilot's `stats`.
+
+## 2026-12-04: pilot submitted (job 18998722, tasks 0, 10, 20)
+
+The user approved the pilot on 2026-12-04 ("Submit the della pilot"). The
+worktree was clean at commit `cb43b82` and `sync up --dry-run` transferred
+nothing, so Della holds the committed files. Submitted with the command
+above and `--yes`: job 18998722, tasks `18998722_0` (GMRES on the Schur
+complement), `_10` (GMRES on the KKT system), and `_20` (CG on the Schur
+complement), seed 0 of each, results in `results/studies_v4_ablation` on
+Della. The campaign's files on Della are frozen until the job ends. The
+other 27 tasks are not submitted; they need the user's approval again.
