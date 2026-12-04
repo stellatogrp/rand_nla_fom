@@ -61,6 +61,10 @@ uv run python -m osqp_ablation.run --allow-local --name full_gmres_schur \
   --results-dir results/studies_v4_ablation_laptop
 uv run python -m osqp_ablation.summarize --results-dir results/studies_v4_ablation_laptop
 uv run python -m plots.osqp_ablation --results-dir results/studies_v4_ablation_laptop
+# The selection as a process and each step's share of its time
+# (selection_process.{png,pdf}; several directories give one group each):
+uv run python -m plots.osqp_selection_process \
+  --results-dir results/studies_v4_ablation_laptop --label Workstation
 
 # On Della (results/studies_v4_ablation), after the user's approval of each submit:
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync up --config slurm/studies_v4_ablation.env --dry-run
