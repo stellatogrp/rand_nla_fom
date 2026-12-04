@@ -160,9 +160,10 @@ def _range(values: list[int]) -> str:
 
 
 def _power(value: float) -> str:
+    """A power of ten as such (``1e-2`` as 10 to the -2); other values plainly."""
     text = f"{value:.0e}"
     mantissa, exponent = text.split("e")
-    if mantissa != "1":
+    if mantissa != "1" or int(exponent) == 0 or float(text) != value:
         return f"{value:g}"
     return rf"$10^{{{int(exponent)}}}$"
 

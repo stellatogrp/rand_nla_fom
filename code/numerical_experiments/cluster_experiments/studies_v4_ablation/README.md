@@ -65,6 +65,8 @@ uv run python -m plots.osqp_ablation --results-dir results/studies_v4_ablation_l
 # (selection_process.{png,pdf}; several directories give one group each):
 uv run python -m plots.osqp_selection_process \
   --results-dir results/studies_v4_ablation_laptop --label Workstation
+# What each option changes and its effect (ablation_effects.{png,pdf}):
+uv run python -m plots.osqp_ablation_effects --results-dir results/studies_v4_ablation_laptop
 
 # On Della (results/studies_v4_ablation), after the user's approval of each submit:
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync up --config slurm/studies_v4_ablation.env --dry-run
