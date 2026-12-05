@@ -329,3 +329,134 @@ nothing. Submitted with the command above and `--yes`: job 18999809, tasks
 1-9, 11-19, and 21-29 (seeds 1 to 9 of each inner solver), at most 8 at a
 time, results in `results/studies_v4_ablation` on Della next to the pilot's.
 The campaign's files on Della are frozen until the job ends.
+
+## 2026-12-05: campaign complete on Della (jobs 18998722 + 18999809)
+
+All 27 tasks of job 18999809 COMPLETED with exit 0 (started 2026-12-04
+16:26; 23 were done by 17:20; the final state was read on 2026-12-05); the
+error logs are empty. `stats` of three tasks:
+
+| Task | Study | Node (CPU) | Elapsed of 02:00 | Memory reported | CPU |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `full_gmres_schur` | `della-i13n9` (Xeon Gold 6242R) | 00:15:27 | 1.3 GB | 99% |
+| 15 | `full_gmres_kkt` | `della-h16n5` (EPYC 9654) | 00:20:53 | 1.6 GB | 99% |
+| 29 | `full_cg_schur` | `della-r3c2n6` (Xeon Gold 6242) | 00:12:16 | 717 MB | 99% |
+
+Results of all 30 tasks are in `results/studies_v4_ablation/` (gitignored):
+`ablation.csv`, `effects.csv`, `steps.csv`, and the figures
+`ablation`, `path`, `ablation_effects` (what each option changes and its
+effect), and `selection_process` (the selection as a process with each
+step's share of its time, Della and the workstation), each as PNG and PDF.
+
+Checks, the same as for the workstation run:
+
+- 540 run timings per study, 1,620 in all: every run converged with the
+  certificate, and every repeat retraced its first timing. No variant
+  failed.
+- Source hash `f2a5e47d94e4...` in every study's settings: the code of the
+  workstation run. All 30 instances are those of `studies_v4` (`||D||` and
+  `lambda` to `1e-12`, the same pilot counts).
+- The tasks ran on 15 nodes of three CPU models (EPYC 9654, Xeon Gold 6242
+  and 6242R), every seed on one node; every comparison is within a seed.
+- Timing noise: the ratio of the largest to the smallest of a run's three
+  timings has median 1.050, 1.073, and 1.029 (GMRES on the Schur complement,
+  GMRES on the KKT system, CG on the Schur complement), 90th percentile
+  1.273, 1.247, and 1.113, and maximum 1.763, 1.387, and 1.221: larger than
+  on the workstation (medians 1.024, 1.006, 1.027).
+
+### Results on Della
+
+Medians over the 10 seeds with the range in brackets; columns and
+quantities as in the workstation's tables above.
+
+The steps as shares of the a priori run of the same instance (seconds are
+not given: they mix CPU models):
+
+| Step | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| Norm, ARPACK to machine precision | 0.51 [0.36, 0.62] | 0.29 [0.19, 0.33] | 0.42 [0.39, 0.66] |
+| Norm, ARPACK at tolerance 0.1 | 0.025 | 0.014 | 0.021 |
+| Norm, PROPACK, limit 1,000 | 0.25 | 0.14 | 0.20 |
+| Pilot run to 1e-2 | 0.32 [0.29, 0.34] | 0.36 [0.34, 0.39] | 0.33 [0.30, 0.35] |
+| Pilot run to 1 | 0.12 | 0.14 | 0.12 |
+| Calibration, 30 samples of 10 | 0.56 [0.48, 0.63] | 0.35 [0.33, 0.41] | 0.47 [0.41, 0.52] |
+| Calibration, 5 samples of 3 | 0.061 | 0.035 | 0.061 |
+
+The counts are the workstation's (1,203, 63, and 651 products; 36 and 13
+outer iterations of the pilot run). `c_test / c_in` is 1.16, 0.94, and 1.37
+(workstation 1.09, 0.92, 1.14).
+
+Selection, run, and both together, relative to the a priori run:
+
+| Variant | Selection | Run | Total |
+| --- | --- | --- | --- |
+| baseline | 1.33, 0.98, 1.23 | 0.74, 1.93, 0.77 | 2.11 [1.80, 2.31], 2.98 [2.75, 3.33], 2.03 [1.75, 2.28] |
+| 1: `calibration_short` | 0.86, 0.67, 0.82 | 0.74, 2.02, 0.78 | 1.59 [1.37, 1.79], 2.72 [2.50, 3.12], 1.60 [1.40, 1.90] |
+| 1: `calibration_none` | 0.80, 0.64, 0.76 | 0.74, 1.93, 0.70 | 1.55 [1.32, 1.73], 2.57 [2.41, 2.92], 1.47 [1.30, 1.76] |
+| 2: `norm_loose` | 0.92, 0.73, 0.83 | 0.73, 2.02, 0.75 | 1.66 [1.46, 1.85], 2.72 [2.58, 3.04], 1.60 [1.37, 1.72] |
+| 3: `pilot_loose` | 1.15, 0.77, 1.02 | 0.74, 1.96, 0.78 | 1.94 [1.62, 2.10], 2.69 [2.52, 3.13], 1.81 [1.61, 2.17] |
+| 4: `warm_start` | 1.33, 0.98, 1.23 | 0.44, 1.34, 0.37 | 1.79 [1.55, 1.99], 2.29 [2.09, 2.57], 1.61 [1.42, 1.97] |
+| 5: `stride_alone` | 1.04, 0.64, 0.90 | 0.82, 1.27, 0.72 | 1.89 [1.59, 2.03], 1.91 [1.67, 2.28], 1.61 [1.46, 2.01] |
+| 7: `norm_propack` | 1.10, 0.85, 1.01 | 0.74, 1.93, 0.77 | 1.88 [1.61, 2.00], 2.83 [2.65, 3.16], 1.81 [1.54, 1.93] |
+| 1, 2, 3: `combined` | 0.20, 0.19, 0.20 | 0.74, 2.05, 0.77 | 0.95 [0.82, 1.07], 2.22 [2.11, 2.71], 0.98 [0.85, 1.06] |
+
+The total relative to the baseline's, on Della and (in parentheses) on the
+workstation:
+
+| Variant | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- |
+| 1: `calibration_short` | 0.76 (0.79) | 0.89 (0.90) | 0.80 (0.80) |
+| 1: `calibration_none` | 0.73 (0.76) | 0.88 (0.89) | 0.74 (0.77) |
+| 2: `norm_loose` | 0.76 (0.74) | 0.93 (0.91) | 0.79 (0.72) |
+| 3: `pilot_loose` | 0.91 (0.91) | 0.92 (0.92) | 0.90 (0.91) |
+| 4: `warm_start` | 0.86 (0.86) | 0.77 (0.78) | 0.80 (0.87) |
+| 5: `stride_alone` | 0.88 (0.90) | 0.63 (0.60) | 0.80 (0.86) |
+| 7: `norm_propack` | 0.88 (0.86) | 0.95 (0.95) | 0.89 (0.85) |
+| 1, 2, 3: `combined` | 0.46 (0.43) | 0.77 (0.73) | 0.49 (0.43) |
+
+The total is below the a priori run on 8, 0, and 6 of the 10 seeds for
+`combined` (workstation 9, 0, 9) and on no seed for every other variant.
+
+Option 6, total relative to the a priori run of that problem:
+
+| Factor | Variant | GMRES, Schur | GMRES, KKT | CG, Schur |
+| --- | --- | --- | --- | --- |
+| 0.3 | `path_fresh` | 2.25 [1.93, 2.52] | 2.56 [2.22, 2.79] | 2.23 [2.00, 2.57] |
+| 0.3 | `path_reuse_setup` | 1.33 [1.18, 1.38] | 2.08 [1.76, 2.23] | 1.39 [1.23, 1.48] |
+| 0.3 | `path_reuse_all` | 0.87 [0.78, 0.99] | 1.48 [1.29, 1.53] | 0.91 [0.85, 1.03] |
+| 3 | `path_fresh` | 2.10 [1.86, 2.47] | 2.77 [2.61, 3.15] | 1.81 [1.75, 2.05] |
+| 3 | `path_reuse_setup` | 1.06 [1.01, 1.32] | 2.15 [2.04, 2.36] | 1.00 [0.95, 1.10] |
+| 3 | `path_reuse_all` | 0.67 [0.62, 0.88] | 2.19 [2.10, 2.30] | 0.61 [0.60, 0.66] |
+| 10 | `path_fresh` | 6.46 [5.41, 9.13] | 2.73 [2.50, 3.08] | 4.99 [4.63, 5.44] |
+| 10 | `path_reuse_setup` | 5.33 [4.58, 8.11] | 2.09 [1.79, 2.34] | 4.13 [3.77, 4.62] |
+| 10 | `path_reuse_all` | 0.68 [0.63, 0.85] | 2.34 [2.07, 2.60] | 0.62 [0.59, 0.71] |
+
+`path_reuse_all` is below the a priori run on 10, 0, and 9 of the 10 seeds
+at factor 0.3 and on 10, 0, and 10 at factors 3 and 10.
+
+### What Della adds to the workstation's reading
+
+- Every conclusion of the workstation run holds on Della. The open point of
+  the pilot is settled the same way as on the workstation: the three cheaper
+  steps together bring selection plus run to 0.95 and 0.98 of the a priori
+  run on the Schur complement, below it on 8 and 6 of 10 seeds. The margin
+  is a few percent and smaller than the spread over the seeds (0.82 to
+  1.07).
+- The single options differ by less than on the workstation, and their
+  order changes with the CPU model: on Della dropping the calibration saves
+  the most (0.73 and 0.74 of the baseline's total), then the loose norm and
+  the short calibration (0.76 to 0.80); on the workstation the loose norm
+  was first. On the Schur complement the norm's share of the a priori run
+  ranges from 0.36 to 0.66 over the seeds and their nodes.
+- With CG the measured cost of a check is higher on Della
+  (`c_test / c_in` 1.37), and the calibrated rule chooses otherwise than
+  the uncalibrated one (stride 3 or 4 and `tau` 0.34, against stride 3 and
+  `tau` 0.42). The run without calibration is then the faster one (0.92 of
+  the baseline's run, range 0.88 to 1.00): the calibration bought nothing
+  there.
+- The failure at 10 times `lambda` reproduces: the freshly chosen
+  parameters make the Schur runs 4.9 and 3.7 times slower than the a priori
+  run, the reused choice gives 0.68 and 0.62.
+- On the KKT system nothing changes: the run at chosen parameters is 1.9 to
+  2.1 times the a priori run, and stride alone is the best single option
+  (0.63 of the baseline's total).
