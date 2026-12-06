@@ -20,6 +20,7 @@ and the run at the parameters every selection below chooses:
 | ``stride_alone`` | 5 | | none | | stride only | |
 | ``norm_propack`` | 7 | PROPACK, ``--propack-maxiter`` | | | | |
 | ``combined`` | 1, 2, 3 | loose | loose | short | | |
+| ``combined_warm`` | 1, 2, 3, 4 | loose | loose | short | | the pilot's pair |
 
 An empty cell is the baseline's.  The baseline is the selection of
 ``studies_v4`` with the pilot distance and the joint rule
@@ -27,7 +28,9 @@ An empty cell is the baseline's.  The baseline is the selection of
 choice and starts the run from the pilot's primal-dual pair ``(x, y)``, the
 state ``W = (x, A x - y / rho)`` (the embedding that sends a solution to the
 fixed point for every ``rho``), instead of discarding it; the rules still
-see the distance from zero.
+see the distance from zero.  ``combined_warm`` does the same to ``combined``:
+its choice, and the run started from the pair of the pilot run it paid for,
+the loose one (``rule_source``).
 
 Option 6, amortizing the selection over problems with the same design: the
 same design and response with ``lambda`` multiplied by each of
@@ -119,8 +122,29 @@ VARIANTS = (
     Variant("stride_alone", "5", "arpack", "", "full", strategy="stride_only"),
     Variant("norm_propack", "7", "propack", "standard", "full"),
     Variant("combined", "1+2+3", "arpack_loose", "loose", "short"),
+    Variant(
+        "combined_warm", "1+2+3+4", "arpack_loose", "loose", "short", start="pilot"
+    ),
 )
 PATH_VARIANTS = ("path_fresh", "path_reuse_setup", "path_reuse_all")
+
+
+def rule_source(variant: Variant) -> str:
+    """The variant whose rule chooses the parameters of ``variant``.
+
+    Itself, unless its run starts from the pilot's pair: the rules see the
+    distance from zero, so such a variant makes the choice of the variant
+    with the same steps and a run from zero.
+    """
+    if variant.start == "zero":
+        return variant.label
+    steps = (variant.norm, variant.pilot, variant.calibration, variant.strategy)
+    for other in VARIANTS:
+        same = (other.norm, other.pilot, other.calibration, other.strategy) == steps
+        if same and other.start == "zero":
+            return other.label
+    raise ValueError(f"no variant makes the choice of {variant.label!r}")
+
 
 KEY_FIELDS = ["study", "dataset", "rows", "cols", "seed", "solver"]
 PROVENANCE_FIELDS = [
@@ -575,7 +599,7 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
     assigned: dict[tuple[str, float], str] = {}  # (variant, problem) -> run id
     skipped: dict[str, str] = {}
     first: dict[str, dict] = {}
-    start_seconds = 0.0
+    start_seconds: dict[str, float] = {}  # run id -> seconds to form its start
 
     def component(kind: str, label: str, factor: float, repeat: int, **values):
         components.append(
@@ -583,15 +607,19 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
             | provenance
         )
 
-    def plan_run(label: str, factor: float, p: Parameters, start: str = "zero"):
-        signature = (factor, p.rho, p.tau, p.sigma, p.stride, p.theta, start)
+    def plan_run(
+        label: str, factor: float, p: Parameters, start: str = "zero", pair: str = ""
+    ):
+        """``pair``: the pilot run whose pair starts the run (``start == "pilot"``)."""
+        pair = pair if start == "pilot" else ""
+        signature = (factor, p.rho, p.tau, p.sigma, p.stride, p.theta, start, pair)
         for identifier, entry in plan.items():
             if entry["signature"] == signature:
                 assigned[(label, factor)] = identifier
                 return
         identifier = f"{label}@{factor:g}"
         plan[identifier] = dict(
-            signature=signature, problem=factor, parameters=p, start=start
+            signature=signature, problem=factor, parameters=p, start=start, pair=pair
         )
         assigned[(label, factor)] = identifier
 
@@ -676,7 +704,7 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
                     skipped[v.label] = f"the norm step {v.norm} failed"
                     continue
                 if v.start == "pilot":
-                    continue  # the baseline's choice, made below
+                    continue  # the choice of its rule's source, taken below
                 qp = rule_qp[v.norm]
                 if v.strategy == "stride_only":
                     rule = (strategies.stride_only, qp, solver, apriori)
@@ -711,9 +739,8 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
             for v in VARIANTS:
                 if v.label in skipped:
                     continue
-                source = "baseline" if v.start == "pilot" else v.label
-                chosen[(v.label, 1.0)] = chosen[(source, 1.0)]
-                plan_run(v.label, 1.0, chosen[(v.label, 1.0)], v.start)
+                chosen[(v.label, 1.0)] = chosen[(rule_source(v), 1.0)]
+                plan_run(v.label, 1.0, chosen[(v.label, 1.0)], v.start, v.pilot)
             for factor in args.path_factors:
                 chosen[("path_reuse_setup", factor)] = chosen[("path_fresh", factor)]
                 chosen[("path_reuse_all", factor)] = chosen[("baseline", 1.0)]
@@ -725,10 +752,10 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
             p, start = entry["parameters"], None
             if entry["start"] == "pilot":
                 began = time.perf_counter()
-                start = start_from(pilots[("standard", 1.0)], p.rho)
+                start = start_from(pilots[(entry["pair"], 1.0)], p.rho)
                 elapsed = time.perf_counter() - began
                 if repeat == 0:
-                    start_seconds = elapsed
+                    start_seconds[identifier] = elapsed
             qp = run_qp[entry["problem"]]
             row = timed_run(qp, args, seed, p, start)
             first.setdefault(identifier, row)
@@ -784,7 +811,7 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
             rule_seconds=(
                 median("rule", steps["rule"], factor) if steps.get("rule") else 0.0
             ),
-            start_seconds=start_seconds if start == "pilot" else 0.0,
+            start_seconds=start_seconds.get(assigned[(label, factor)], 0.0),
         )
         calibration = steps.get("calibration", "")
         return dict(
@@ -834,7 +861,7 @@ def run_seed(args, seed: int, spec: dict, name: str) -> dict[str, list[dict]]:
             )
             continue
         steps = dict(norm=v.norm, pilot=v.pilot, calibration=v.calibration)
-        steps["rule"] = "baseline" if v.start == "pilot" else v.label
+        steps["rule"] = rule_source(v)
         variants.append(variant_row(v.label, 1.0, v.option, v.strategy, v.start, steps))
     for factor in args.path_factors:
         fresh = dict(

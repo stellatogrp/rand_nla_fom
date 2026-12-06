@@ -460,3 +460,18 @@ at factor 0.3 and on 10, 0, and 10 at factors 3 and 10.
 - On the KKT system nothing changes: the run at chosen parameters is 1.9 to
   2.1 times the a priori run, and stride alone is the best single option
   (0.63 of the baseline's total).
+
+## 2026-12-06: a tenth variant, in `studies_v4_ablation_v2`
+
+The user asked on 2026-12-05 for "one more study testing options 1,2,3, and 4
+together". The variant `combined_warm` was added to `osqp_ablation/run.py`
+(the start of a run is now taken from the pilot run its variant paid for;
+`warm_start` computes what it computed before). The runner's source hash is
+now `96463f1547cc...`, so the hash stored by this campaign's settings
+(`f2a5e47d94e4...`, on the workstation and on Della) no longer equals the
+current sources, and a rerun into these results directories is refused. The
+campaign is complete and its results stand. The new variant, with a second
+measurement of the nine above in the same processes, is the campaign
+[`../studies_v4_ablation_v2`](../studies_v4_ablation_v2/README.md). The
+figures draw a row only for a variant a campaign ran, so these results keep
+their nine rows.

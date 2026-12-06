@@ -151,7 +151,20 @@ def options(settings: dict) -> list[dict]:
             text="short calibration, loose norm, loose pilot run",
             steps=("norm", "pilot", "calibration"),
         ),
+        dict(
+            variant="combined_warm",
+            title="1, 2, 3, and 4 together",
+            text="the same, and the run starts at that pilot's iterate",
+            steps=("norm", "pilot", "calibration", "run"),
+        ),
     ]
+
+
+def shown(studies: list[dict]) -> list[dict]:
+    """The rows of ``options`` whose variant the campaign ran (in any study)."""
+    settings = _same(studies, lambda s: {k: s["settings"][k] for k in SETTINGS})
+    known = set().union(*(s["variants"] for s in studies))
+    return [row for row in options(settings) if row["variant"] in known]
 
 
 def load(directory: Path) -> list[dict]:
@@ -160,7 +173,9 @@ def load(directory: Path) -> list[dict]:
     if not table.exists():
         raise SystemExit(f"{table} is missing: run osqp_ablation.summarize first")
     grouped = defaultdict(list)
+    variants = defaultdict(set)
     for row in read(table):
+        variants[row["study"]].add(row["variant"])
         if row["status"] == "ok":
             grouped[row["study"]].append(row)
     if not grouped:
@@ -170,6 +185,7 @@ def load(directory: Path) -> list[dict]:
             study=study,
             solver=rows[0]["solver"],
             rows=rows,
+            variants=variants[study],
             settings=json.loads((directory / study / "settings.json").read_text()),
         )
         for study, rows in grouped.items()
@@ -280,8 +296,8 @@ def _marks(ax, steps: tuple[str, ...], y: float, height: float) -> None:
     for index, step in enumerate(steps):
         ax.add_patch(
             Rectangle(
-                (0.02 + 0.095 * index, y - height / 2),
-                0.07,
+                (0.02 + 0.075 * index, y - height / 2),
+                0.055,
                 height,
                 facecolor=MARKS[step],
                 edgecolor=style.INK_SECONDARY if step == "run" else "none",
@@ -357,8 +373,7 @@ def footer(studies: list[dict]) -> str:
 
 
 def figure(studies: list[dict], stem: Path) -> list[Path]:
-    settings = _same(studies, lambda s: {k: s["settings"][k] for k in SETTINGS})
-    rows = options(settings)
+    rows = shown(studies)
     cells = []
     for study in studies:
         grouped = defaultdict(list)

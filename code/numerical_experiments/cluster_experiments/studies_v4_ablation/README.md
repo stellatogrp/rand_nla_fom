@@ -83,4 +83,10 @@ With the new argument in `drs.py`, the source hash stored in the settings of
 `studies_v4` and `inexact_osqp_v2` no longer equals the current sources'; a
 run without `start` executes the same statements as before.
 
+A tenth variant, options 1, 2, 3, and 4 together, was added to the runner on
+2026-12-06; it is measured in
+[`../studies_v4_ablation_v2`](../studies_v4_ablation_v2/README.md). With it
+the runner's sources changed, so a rerun into this campaign's results
+directories is refused (`LAUNCH_STATUS.md`).
+
 Record and results: `LAUNCH_STATUS.md`.

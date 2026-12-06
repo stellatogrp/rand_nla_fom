@@ -162,8 +162,37 @@ def _read(path) -> list[dict]:
         return list(csv.DictReader(handle))
 
 
-def test_study_runs_and_charges_each_variant_its_steps(tmp_path):
+def test_a_start_from_the_pilot_takes_the_choice_of_the_same_steps():
+    by_label = {v.label: v for v in runner.VARIANTS}
+    assert len(by_label) == len(runner.VARIANTS)
+    assert runner.rule_source(by_label["warm_start"]) == "baseline"
+    assert runner.rule_source(by_label["combined_warm"]) == "combined"
+    for v in runner.VARIANTS:
+        source = by_label[runner.rule_source(v)]
+        assert source.start == "zero"
+        assert (source.norm, source.pilot, source.calibration, source.strategy) == (
+            v.norm,
+            v.pilot,
+            v.calibration,
+            v.strategy,
+        )
+        if v.start == "zero":
+            assert source is v
+    with pytest.raises(ValueError):
+        runner.rule_source(runner.Variant("x", "", "propack", "", "", start="pilot"))
+
+
+def test_study_runs_and_charges_each_variant_its_steps(tmp_path, monkeypatch):
+    starts = []
+    start_from = runner.start_from
+
+    def recorded(found, rho):
+        starts.append((found.outer, found.inner))
+        return start_from(found, rho)
+
+    monkeypatch.setattr(runner, "start_from", recorded)
     directory = runner.main(_arguments(tmp_path))
+    monkeypatch.undo()
     folder = directory / "seed0"
     variants = {
         (v["variant"], float(v["problem"])): v for v in _read(folder / "variants.csv")
@@ -212,7 +241,9 @@ def test_study_runs_and_charges_each_variant_its_steps(tmp_path):
         stride_alone=("arpack", "", "full"),
         norm_propack=("propack", "standard", "full"),
         combined=("arpack_loose", "loose", "short"),
+        combined_warm=("arpack_loose", "loose", "short"),
     )
+    assert set(charged) == {v.label for v in runner.VARIANTS}
     for label, (norm, pilot, calibration) in charged.items():
         assert seconds(label, "norm") == pytest.approx(median("norm", norm))
         assert seconds(label, "pilot") == pytest.approx(
@@ -236,6 +267,26 @@ def test_study_runs_and_charges_each_variant_its_steps(tmp_path):
     assert warm["start"] == "pilot" and choice("warm_start") == choice("baseline")
     assert warm["run"] != variants[("baseline", 1.0)]["run"]
     assert float(warm["start_seconds"]) > 0.0
+    # The four options together: the choice of the cheaper selection, and the
+    # run started from the pair of the pilot run it paid for, the loose one.
+    both = variants[("combined_warm", 1.0)]
+    assert both["start"] == "pilot" and both["option"] == "1+2+3+4"
+    assert choice("combined_warm") == choice("combined")
+    assert both["run"] not in {variants[("combined", 1.0)]["run"], warm["run"]}
+    assert float(both["start_seconds"]) > 0.0
+    assert float(both["rule_seconds"]) == float(
+        variants[("combined", 1.0)]["rule_seconds"]
+    )
+    assert float(variants[("combined", 1.0)]["start_seconds"]) == 0.0
+    pairs = {
+        c["name"]: (int(c["outer_iterations"]), int(c["inner_steps"]))
+        for c in components
+        if (c["kind"], c["problem"], c["repeat"]) == ("pilot", "1.0", "0")
+    }
+    assert pairs["loose"] != pairs["standard"]
+    assert starts == [pairs["standard"], pairs["loose"]] * 2
+    started = {r["run"] for r in runs if r["start"] == "pilot"}
+    assert started == {warm["run"], both["run"]}
     assert choice("stride_alone")[:3] == choice("apriori")[:3]
     # The loose norm is the inflated estimate from below.
     norms = {c["name"]: c for c in components if c["kind"] == "norm"}
@@ -491,18 +542,17 @@ def test_source_hash_covers_the_method_and_not_the_summary():
 # -- the campaign --------------------------------------------------------------------
 
 
-def test_campaign_task_list():
+@pytest.mark.parametrize("campaign", ["studies_v4_ablation", "studies_v4_ablation_v2"])
+def test_campaign_task_list(campaign):
     """The tasks of studies_v4, with this campaign's copy of its data source."""
-    lines = (ROOT / "studies_v4_ablation" / "studies.txt").read_text().splitlines()
+    lines = (ROOT / campaign / "studies.txt").read_text().splitlines()
     reference = (ROOT / "studies_v4" / "studies.txt").read_text().splitlines()
-    assert [
-        line.replace("studies_v4_ablation/", "studies_v4/") for line in lines
-    ] == reference
+    assert [line.replace(f"{campaign}/", "studies_v4/") for line in lines] == reference
     for line in lines:
         args = runner.build_parser().parse_args(line.split())
         runner.validate(args)
         assert args.name and len(args.seeds) == 1
         assert (ROOT / args.dataset_spec).exists()
-    assert json.loads(
-        (ROOT / "studies_v4_ablation" / "random.json").read_text()
-    ) == json.loads((ROOT / "studies_v4" / "random.json").read_text())
+    assert json.loads((ROOT / campaign / "random.json").read_text()) == json.loads(
+        (ROOT / "studies_v4" / "random.json").read_text()
+    )

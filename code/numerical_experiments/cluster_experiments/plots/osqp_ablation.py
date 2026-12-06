@@ -57,6 +57,7 @@ ROWS = (
     ("stride_alone", "5: stride alone"),
     ("norm_propack", "7: norm by PROPACK"),
     ("combined", "1, 2, and 3 together"),
+    ("combined_warm", "1, 2, 3, and 4 together"),
 )
 PATH_ROWS = (
     ("path_fresh", "selection afresh"),
@@ -233,9 +234,11 @@ def _figure(studies, layouts, stem: Path, footer: str) -> list[Path]:
     return style.save(fig, stem)
 
 
-def ablation_figure(results: Path, rows: list[dict]) -> list[Path]:
+def ablation_figure(results: Path, rows: list[dict], known: set[str]) -> list[Path]:
+    """``known``: the variants of the campaign; a row of another one is not drawn."""
     rows = [r for r in rows if float(r["problem"]) == 1.0]
     studies = _studies(rows)
+    shown = [(variant, label) for variant, label in ROWS if variant in known]
     layouts = []
     for _, study_rows in studies:
         cells = defaultdict(list)
@@ -244,7 +247,7 @@ def ablation_figure(results: Path, rows: list[dict]) -> list[Path]:
         layouts.append(
             [
                 (-float(i), cells[variant], label)
-                for i, (variant, label) in enumerate(ROWS)
+                for i, (variant, label) in enumerate(shown)
             ]
         )
     return _figure(studies, layouts, results / "ablation", _footer(rows))
@@ -279,9 +282,11 @@ def main(argv: list[str] | None = None) -> list[Path]:
     table = args.results_dir / "ablation.csv"
     if not table.exists():
         raise SystemExit(f"{table} is missing: run osqp_ablation.summarize first")
-    rows = [r for r in read(table) if r["status"] == "ok"]
+    rows = read(table)
+    known = {r["variant"] for r in rows}
+    rows = [r for r in rows if r["status"] == "ok"]
     style.apply()
-    written = ablation_figure(args.results_dir, rows)
+    written = ablation_figure(args.results_dir, rows, known)
     written += path_figure(args.results_dir, rows)
     for path in written:
         print(path)

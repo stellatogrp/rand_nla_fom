@@ -108,6 +108,27 @@ def test_only_finished_variants_are_loaded(tmp_path):
     assert all(r["status"] == "ok" for r in study["rows"])
     assert len(study["rows"]) == 2 * (len(MAIN) + 4)
     assert "2 instances per inner solver, timed on one host" in figure.footer([study])
+    assert [row["variant"] for row in figure.shown([study])] == MAIN
+
+
+def test_a_variant_the_campaign_did_not_run_has_no_row(tmp_path):
+    """A campaign without the last variant (studies_v4_ablation) draws the others."""
+    directory = _results(tmp_path)
+    table = directory / "ablation.csv"
+    with table.open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    kept = [r for r in rows if r["variant"] != "combined_warm"]
+    assert len(kept) < len(rows)
+    with table.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(kept)
+    studies = figure.load(directory)
+    assert [row["variant"] for row in figure.shown(studies)] == MAIN[:-1]
+    # A variant that ran and failed everywhere keeps its row.
+    assert "norm_propack" in studies[0]["variants"]
+    written = figure.main(["--results-dir", str(directory)])
+    assert all(p.stat().st_size > 0 for p in written)
 
 
 def test_the_figure_is_written_with_and_without_other_problems(tmp_path):
