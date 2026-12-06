@@ -233,3 +233,14 @@ the a priori run on 10, 0 of 3, and 10 seeds; `combined` 0.93, 2.20, 0.96.
   the start. A rule that used the shorter distance was not tried.
 - Options 5 and 4 together (stride alone needs no pilot run, so there is no
   pair to start from) and option 6 with the warm start were not measured.
+
+## 2026-12-06: the other 27 tasks submitted (job 19089342)
+
+The user approved them on 2026-12-06 ("Run the other seeds as well"). The
+worktree was clean at commit `c5c1a2e` and `sync up --dry-run` transferred
+nothing (the code on Della is that of the pilot, hash `96463f1547cc...`).
+Submitted at 18:29 with the command of the pilot's section and `--yes`: job
+19089342, tasks 1-9, 11-19, and 21-29 (seeds 1 to 9 of each inner solver),
+at most 8 at a time, results in `results/studies_v4_ablation_v2` on Della
+next to the pilot's. The campaign's files on Della are frozen until the job
+ends.
