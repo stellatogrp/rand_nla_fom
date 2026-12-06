@@ -39,7 +39,9 @@ checks both):
 | 20-29 | `full_cg_schur` | CG, Schur complement |
 
 ```bash
-# On a workstation (one host, results/studies_v4_ablation_v2_laptop):
+# On a workstation (one host, results/studies_v4_ablation_v2_laptop). On a
+# laptop: on AC power with the lid open; a change of the power mode or a sleep
+# in the middle of a seed changes the speed between its rounds.
 uv run python -m osqp_ablation.run --allow-local --name full_gmres_schur \
   --solver gmres_schur --theta 1.6 --dataset-spec studies_v4_ablation_v2/random.json \
   --dataset random_normal --eps 1e-8 --time-limit 600 --seeds 0 1 2 3 4 5 6 7 8 9 \
