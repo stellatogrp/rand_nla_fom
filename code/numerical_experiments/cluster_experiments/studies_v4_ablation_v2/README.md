@@ -59,6 +59,12 @@ python3 ~/.claude/skills/slurm/scripts/slurm_agent.py submit slurm/osqp_ablation
   --export STUDIES=studies_v4_ablation_v2/studies.txt \
   --export RESULTS=results/studies_v4_ablation_v2
 python3 ~/.claude/skills/slurm/scripts/slurm_agent.py sync down --config slurm/studies_v4_ablation_v2_results.env
+uv run python -m osqp_ablation.summarize --results-dir results/studies_v4_ablation_v2
+uv run python -m plots.osqp_ablation --results-dir results/studies_v4_ablation_v2
+uv run python -m plots.osqp_ablation_effects --results-dir results/studies_v4_ablation_v2
+uv run python -m plots.osqp_selection_process \
+  --results-dir results/studies_v4_ablation_v2 results/studies_v4_ablation_v2_laptop \
+  --label "Della cluster" Workstation
 ```
 
 The figures draw a row only for a variant the campaign ran, so the results

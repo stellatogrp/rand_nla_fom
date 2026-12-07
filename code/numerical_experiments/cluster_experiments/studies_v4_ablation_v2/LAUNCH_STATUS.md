@@ -244,3 +244,169 @@ Submitted at 18:29 with the command of the pilot's section and `--yes`: job
 at most 8 at a time, results in `results/studies_v4_ablation_v2` on Della
 next to the pilot's. The campaign's files on Della are frozen until the job
 ends.
+
+## 2026-12-06: campaign complete on Della (jobs 19085895 + 19089342)
+
+### What ran
+
+The 27 tasks of job 19089342, submitted at 18:29, all COMPLETED by 20:19;
+the error logs are empty. Three of them:
+
+| Task | Study | Node (CPU) | Elapsed of 02:00 | Memory reported | CPU |
+| --- | --- | --- | --- | --- | --- |
+| 5 | `full_gmres_schur` | `della-r3c4n4` (Xeon Gold 6242) | 00:16:30 | 939 MB | 99% |
+| 17 | `full_gmres_kkt` | `della-r3c4n6` (Xeon Gold 6242) | 00:50:55 | 1.3 GB | 99% |
+| 29 | `full_cg_schur` | `della-r3c3n13` (Xeon Gold 6242) | 00:15:01 | 700 MB | 99% |
+
+With the pilot, all 30 tasks ran on Xeon Gold 6242 nodes, 11 of them (4, 6,
+and 5 for GMRES on the Schur complement, GMRES on the KKT system, and CG on
+the Schur complement). The campaign is on one CPU model, unlike
+`studies_v4_ablation` on Della, which met three. The a priori run takes
+14.70 s, 27.19 s, and 12.85 s (median over the seeds).
+
+Results of all 30 tasks are in `results/studies_v4_ablation_v2/`
+(gitignored): `ablation.csv`, `effects.csv`, `steps.csv`, and the figures
+`ablation`, `path`, `ablation_effects` (ten rows, with options 1, 2, 3, and
+4 together), and `selection_process` (Della and the workstation run of this
+campaign), each as PNG and PDF.
+
+Checks, the same as for the workstation run:
+
+- 1,716 run timings (570, 573, and 573): every run converged with the
+  certificate at `1e-8` and every repeat retraced its first timing. No
+  variant failed (690 rows of `ablation.csv`, all `ok`).
+- An instance has 19 distinct runs, and 20 on seed 4 of the KKT study and
+  seed 5 of the CG study: there the choice with the PROPACK norm differs
+  from the baseline's in the sixth or seventh digit and is timed as its own
+  run; on the other 28 instances the two share one.
+- Source hash `96463f1547cc...` in the three settings. The 30 instances are
+  those of `studies_v4` (`||D||` and `lambda` to `1e-12`, the same pilot
+  counts).
+- The ratio of the largest to the smallest of a run's three timings has
+  median 1.027, 1.078, and 1.008, 90th percentile 1.064, 1.154, and 1.052,
+  and maximum 1.147, 1.272, and 1.085.
+- On seeds 1, 2, and 4 of the KKT study the first round was faster than the
+  other two: the sums over the runs are 857, 936, and 946 s; 860, 939, and
+  953 s; 863, 939, and 991 s (median over the runs of the largest over the
+  smallest timing: 1.12, 1.13, and 1.23; at most 1.09 on the other seven
+  seeds, of which seed 6 shows the same to a smaller degree: 894, 942, and
+  959 s). The cause was not established; the nodes are shared with other
+  jobs. The seeds were not computed again (that needs a submission). Their
+  ratios within the instance are inside the range of the other seven seeds:
+  the total of `combined_warm` is 0.894, 0.909, and 0.897 of the total of
+  `combined` (0.892 to 0.916 on the others) and 0.694, 0.723, and 0.744 of
+  the baseline's (0.679 to 0.756). Relative to the a priori run it is 1.95,
+  2.27, and 2.04 there against 2.05 to 2.31 on the others, so seeds 1 and 4
+  are the two smallest of the ten.
+
+### The ten variants
+
+Medians over the 10 seeds with the range in brackets; the columns are GMRES
+on the Schur complement, GMRES on the KKT system, and CG on the Schur
+complement. Seconds are relative to the a priori run of the same instance;
+the last column is relative to the baseline's total of the same instance.
+
+| Variant | Selection | Run | Selection and run | Below the a priori run | Total over baseline's |
+| --- | --- | --- | --- | --- | --- |
+| baseline | 1.28, 0.90, 1.21 | 0.74, 1.96, 0.78 | 2.02 [1.80, 2.05], 2.84 [2.74, 3.13], 1.99 [1.79, 2.06] | 0, 0, 0 of 10 | 1 |
+| 1: `calibration_short` | 0.80, 0.59, 0.81 | 0.74, 2.03, 0.78 | 1.54, 2.63, 1.59 | 0, 0, 0 | 0.77, 0.89, 0.80 |
+| 1: `calibration_none` | 0.74, 0.56, 0.75 | 0.73, 1.99, 0.71 | 1.48, 2.54, 1.47 | 0, 0, 0 | 0.74, 0.88, 0.74 |
+| 2: `norm_loose` | 0.89, 0.71, 0.81 | 0.74, 2.07, 0.77 | 1.63, 2.77, 1.59 | 0, 0, 0 | 0.81, 0.96, 0.79 |
+| 3: `pilot_loose` | 1.07, 0.68, 1.00 | 0.74, 1.98, 0.79 | 1.80, 2.66, 1.80 | 0, 0, 0 | 0.90, 0.93, 0.91 |
+| 4: `warm_start` | 1.28, 0.90, 1.21 | 0.43, 1.31, 0.37 | 1.71, 2.20, 1.59 | 0, 0, 0 | 0.85, 0.77, 0.80 |
+| 5: `stride_alone` | 0.95, 0.54, 0.88 | 0.78, 1.26, 0.74 | 1.69, 1.80, 1.62 | 0, 0, 0 | 0.87, 0.62, 0.81 |
+| 7: `norm_propack` | 1.06, 0.79, 0.99 | 0.74, 1.96, 0.78 | 1.80, 2.74, 1.77 | 0, 0, 0 | 0.89, 0.96, 0.89 |
+| 1, 2, 3: `combined` | 0.20, 0.18, 0.20 | 0.74, 2.18, 0.80 | 0.94 [0.84, 0.97], 2.36 [2.17, 2.58], 1.00 [0.87, 1.02] | 10, 0, 5 | 0.47, 0.81, 0.49 |
+| 1, 2, 3, 4: `combined_warm` | 0.20, 0.18, 0.20 | 0.62 [0.56, 0.64], 1.94 [1.76, 2.12], 0.68 [0.56, 0.70] | 0.83 [0.74, 0.85], 2.11 [1.95, 2.31], 0.88 [0.76, 0.91] | 10, 0, 10 | 0.41 [0.41, 0.43], 0.73 [0.68, 0.76], 0.44 [0.42, 0.45] |
+
+The steps of the baseline's selection: the norm takes 32%, 22%, and 35% of
+it, the pilot run 26%, 40%, and 27%, and the calibration 42%, 38%, and 38%
+(`selection_process`).
+
+### Options 1, 2, 3, and 4 together
+
+The start from the pilot's pair, within the instance and with the same
+parameters (`combined_warm` chose what `combined` chose on all 30 instances,
+`warm_start` what the baseline chose):
+
+| Warm run over cold run | Pilot run | Seconds | Inner iterations | Selection and run |
+| --- | --- | --- | --- | --- |
+| `combined_warm` / `combined` | to 1: 13 outer; 42, 89, 44 inner | 0.85 [0.83, 0.86], 0.89 [0.88, 0.91], 0.85 [0.82, 0.87] | 0.84, 0.89, 0.86 | 0.88 [0.87, 0.89], 0.90 [0.89, 0.92], 0.88 [0.86, 0.89] |
+| `warm_start` / `baseline` | to `1e-2`: 36 outer; 113, 237, 113 inner | 0.59 [0.56, 0.60], 0.67 [0.65, 0.69], 0.49 [0.47, 0.54] | 0.57, 0.66, 0.45 | 0.85, 0.77, 0.80 |
+
+The inner iterations a warm run saves, divided by the inner iterations of
+the pilot run whose pair it starts from: 1.43 [1.38, 1.60], 2.99 [2.45,
+3.09], and 1.76 [1.55, 2.00] for the loose pilot run, and 1.52, 3.05, and
+2.39 for the one to `1e-2`. Inner iterations of `combined_warm` relative to
+the a priori run: 1.01, 3.05, and 1.30 (`combined`: 1.19, 3.45, 1.51;
+baseline: 1.19, 3.12, 1.50).
+
+Against every other selection of the same instance, the total of
+`combined_warm` is smaller on all 10 seeds with both solvers on the Schur
+complement. On the KKT system it is smaller than every other selection but
+`stride_alone` (1.19 [1.10, 1.22] of its total, larger on all 10 seeds; 0.95
+of the total of `warm_start`), and it stays above the a priori run on all
+10.
+
+### Option 6
+
+Total relative to the a priori run of that problem (GMRES on the Schur
+complement, GMRES on the KKT system, CG on the Schur complement):
+
+| `lambda` times | `path_fresh` | `path_reuse_setup` | `path_reuse_all` |
+| --- | --- | --- | --- |
+| 10 | 6.25, 2.57, 4.97 | 5.36, 2.02, 4.12 | 0.68, 2.34, 0.62 |
+| 3 | 1.92, 2.73, 1.81 | 1.07, 2.17, 1.01 | 0.65, 2.20, 0.60 |
+| 0.3 | 2.19, 2.45, 2.25 | 1.29, 2.03, 1.40 | 0.83, 1.45, 0.95 |
+
+`path_reuse_all` is below the a priori run on 10, 0, and 10 of the 10 seeds
+at each of the three values.
+
+### Against the workstation run and the first Della campaign
+
+- The choice depends on the host: the calibration is the one input of the
+  rules measured in seconds, and relative to an inner iteration a check
+  costs more on Della (`c_test / c_in` with CG: 1.37 against 1.13 on the workstation; on
+  the KKT system with the short calibration: 1.03 against 0.91). With CG
+  the baseline chooses stride 4 and `tau` 0.33 on Della on all 10 seeds, and
+  stride 3 and `tau` 0.41 on the workstation (its inner iterations relative
+  to the a priori run: 1.50 against 1.22). On the KKT system
+  `combined` chooses stride 10 on 6 of the 10 seeds on Della and stride 9 on
+  the others and on the workstation (its run: 2.18 a priori runs on Della,
+  the baseline's 1.96; 1.92 and 1.82 on the workstation).
+- `combined_warm` relative to the a priori run: 0.83, 2.11, and 0.88 on
+  Della and 0.86, 1.92, and 0.86 on the workstation; below it on 10, 0, and
+  10 seeds on both. `combined`: 0.94, 2.36, and 1.00 (10, 0, 5) against
+  0.97, 2.10, and 0.97 (9, 0, 9).
+- The warm run over the cold run of `combined`: 0.85, 0.89, and 0.85 of the
+  seconds on Della, and 0.85, 0.90, and 0.84 on the workstation.
+- `studies_v4_ablation` on Della ran on three CPU models (a priori run
+  7.96 s, 10.77 s, and 13.13 s). The nine variants' totals relative to the a
+  priori run differ from that campaign's by at most 0.20 (stride alone with
+  GMRES on the Schur complement: 1.69 against 1.89; baseline on the KKT
+  system: 2.84 against 2.98; `combined` there: 2.36 against 2.22), and
+  their totals relative to the baseline by at most 0.05.
+
+### What the results show
+
+- On Della too the four options together put selection plus run below the
+  a priori run on every seed with both solvers on the Schur complement: 0.83
+  and 0.88 of it at the median, and at most 0.85 and 0.91. With options 1,
+  2, and 3 alone and CG the total is 1.00 and below on 5 of 10 seeds; the
+  start from the pilot's pair is what brings the other 5 below.
+- The start from the loose pilot's pair is worth the same on both hosts,
+  0.85 of the cold run on the Schur complement and 0.89 on the KKT system,
+  which is 0.88 and 0.90 of the total.
+- On the KKT system the total is 2.11 a priori runs, 0.73 of the
+  baseline's, and above `stride_alone` (1.80) on all 10 seeds, as on the
+  workstation.
+- Relative to the baseline, selection and run cost 0.41, 0.73, and 0.44
+  (workstation: 0.38, 0.69, 0.38).
+
+### Caveats
+
+- One CPU model on Della (Xeon Gold 6242) and one laptop. The nodes are
+  shared; three KKT seeds show a change of speed between the rounds (above).
+- The caveats of the workstation run hold: one tolerance of the pilot run
+  with the warm start, rules that see the distance from zero, options 5 and
+  4 together and option 6 with the warm start not measured.
