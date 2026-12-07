@@ -410,3 +410,32 @@ at each of the three values.
 - The caveats of the workstation run hold: one tolerance of the pilot run
   with the warm start, rules that see the distance from zero, options 5 and
   4 together and option 6 with the warm start not measured.
+
+## 2026-12-06: the effects figure states what `lambda` is
+
+The user asked on 2026-12-04 that the figure explain `lambda`, saw the
+proposed wording that day, and confirmed it on 2026-12-06 ("Go ahead with
+the lambda wording too"). The header of option 6 in
+`plots/osqp_ablation_effects.py` now reads, under its title:
+
+> lambda is the LASSO's regularization weight:
+> minimize (1/2) ||D beta - b||^2 + lambda ||beta||_1.
+> Above, lambda = 0.01 ||D^T b||_inf (1% of the value that makes the
+> solution zero).
+> Below, the same D and b with lambda multiplied by 10, 3, and 0.3;
+> the colored marks show what is reused from the problem above.
+
+The ratio 0.01 is `lambda_ratio` of the studies' `settings.json` (the
+studies drawn together must agree on it) and the factors are those found in
+`ablation.csv`. The objective is that of `inexact_osqp/qp.py`, and
+`lambda = lambda_ratio * max |D^T b|` is set in
+`releases/regression_v9/experiments/problems.py`, the builder that
+`studies/problems.py` imports. One word differs
+from the wording shown on 2026-12-04: "the colored marks show", not "the
+squares mark", because the marks are not square. The block of option 6
+moves down by 0.52 inches; nothing else in the figure changes.
+
+`ablation_effects.{png,pdf}` was drawn again from the unchanged tables in
+`results/studies_v4_ablation_v2/`, `results/studies_v4_ablation_v2_laptop/`,
+`results/studies_v4_ablation/`, and `results/studies_v4_ablation_laptop/`.
+The process figure does not mention `lambda` and is unchanged.

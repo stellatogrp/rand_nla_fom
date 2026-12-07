@@ -475,3 +475,12 @@ measurement of the nine above in the same processes, is the campaign
 [`../studies_v4_ablation_v2`](../studies_v4_ablation_v2/README.md). The
 figures draw a row only for a variant a campaign ran, so these results keep
 their nine rows.
+
+## 2026-12-06: the effects figure states what `lambda` is
+
+The header of option 6 of `ablation_effects` now gives the LASSO's
+objective, the value of `lambda` in the problems above, and the factors of
+the rows below (wording confirmed by the user on 2026-12-06; see
+[`../studies_v4_ablation_v2/LAUNCH_STATUS.md`](../studies_v4_ablation_v2/LAUNCH_STATUS.md)).
+The figure was drawn again from the unchanged tables of
+`results/studies_v4_ablation/` and `results/studies_v4_ablation_laptop/`.

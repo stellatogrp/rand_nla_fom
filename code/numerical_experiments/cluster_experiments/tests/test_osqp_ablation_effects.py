@@ -18,6 +18,7 @@ SETTINGS = dict(
     norm_tolerance=0.1,
     norm_inflation=1.05,
     propack_maxiter=1000,
+    lambda_ratio=0.01,
 )
 MAIN = [row["variant"] for row in figure.options(SETTINGS)]
 
@@ -84,6 +85,36 @@ def test_the_rows_are_the_variants_of_the_runner_with_its_settings():
     assert text["norm_propack"].endswith("iteration limit 1,000")
     other = figure.options(dict(SETTINGS, short_calibration=[7, 2]))
     assert other[1]["text"].startswith("7 samples of 2 inner iterations")
+
+
+def test_the_header_of_option_6_states_lambda_from_the_settings():
+    lines = figure.path_header(0.01, [10.0, 3.0, 0.3])
+    assert "LASSO's regularization weight" in lines[0]
+    assert lines[1].startswith("minimize ") and r"\lambda\,\|\beta\|_1" in lines[1]
+    assert r"$\lambda = 0.01\,\|D^T b\|_\infty$ (1% of the value" in lines[2]
+    assert lines[3].endswith("multiplied by 10, 3, and 0.3;")
+    assert lines[4].endswith("reused from the problem above.")
+    other = figure.path_header(0.05, [3.0, 0.3])
+    assert r"$\lambda = 0.05\," in other[2] and "(5% of the value" in other[2]
+    assert other[3].endswith("multiplied by 3 and 0.3;")
+    assert figure.path_header(0.01, [3.0])[3].endswith("multiplied by 3;")
+
+
+def test_the_header_of_option_6_needs_one_lambda_ratio(tmp_path):
+    directory = _results(tmp_path)
+    other = directory / "full_gmres_kkt"
+    other.mkdir()
+    (other / "settings.json").write_text(json.dumps(dict(SETTINGS, lambda_ratio=0.1)))
+    table = directory / "ablation.csv"
+    with table.open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    more = [dict(r, study="full_gmres_kkt", solver="gmres_kkt") for r in rows]
+    with table.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows + more)
+    with pytest.raises(SystemExit, match="differ in a setting"):
+        figure.main(["--results-dir", str(directory)])
 
 
 def test_powers_of_ten_and_other_tolerances():

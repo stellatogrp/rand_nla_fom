@@ -5,10 +5,14 @@ studies' ``settings.json`` and writes ``ablation_effects.{png,pdf}``, the
 companion of ``plots.osqp_selection_process``:
 
 rows
-    One per option, with what it changes; the squares before its name are
+    One per option, with what it changes; the marks before its name are
     the steps it touches, in the colors of the process figure (the light
-    square is the run).  The settings in the descriptions are read from
+    mark is the run).  The settings in the descriptions are read from
     ``settings.json``.
+header of option 6
+    What ``lambda`` is (the LASSO's objective and the value of the problems
+    above, ``lambda_ratio`` of ``settings.json``) and what the rows below
+    solve (the factors found in the table).
 bars
     Per inner solver: the seconds of the three steps and of the run, each
     divided by the seconds of the a priori run of the same instance and
@@ -57,6 +61,7 @@ SETTINGS = (
     "norm_tolerance",
     "norm_inflation",
     "propack_maxiter",
+    "lambda_ratio",
 )
 PATH_ROWS = (
     ("path_fresh", "Selection afresh", ()),
@@ -72,6 +77,7 @@ GROUP_GAP = 0.5  # rows between two factors of option 6
 TOP = 0.44  # room for the panel titles
 AXIS = 0.42  # ticks and label under a block
 BETWEEN = 0.16  # more room between the two blocks
+HEADER_PITCH = 0.13  # inches per line of the header of option 6
 LEGEND = 0.4
 FOOT = 0.56
 BAR = 0.62
@@ -157,6 +163,23 @@ def options(settings: dict) -> list[dict]:
             text="the same, and the run starts at that pilot's iterate",
             steps=("norm", "pilot", "calibration", "run"),
         ),
+    ]
+
+
+def path_header(ratio: float, factors: list[float]) -> list[str]:
+    """Under the title of option 6: what ``lambda`` is and what its rows solve."""
+    values = [f"{factor:g}" for factor in factors]
+    if len(values) > 2:
+        listed = ", ".join(values[:-1]) + f", and {values[-1]}"
+    else:
+        listed = " and ".join(values)
+    return [
+        r"$\lambda$ is the LASSO's regularization weight:",
+        r"minimize $(1/2)\,\|D\beta - b\|^2 + \lambda\,\|\beta\|_1$.",
+        rf"Above, $\lambda = {ratio:g}\,\|D^T b\|_\infty$ "
+        f"({100.0 * ratio:g}% of the value that makes the solution zero).",
+        rf"Below, the same $D$ and $b$ with $\lambda$ multiplied by {listed};",
+        "the colored marks show what is reused from the problem above.",
     ]
 
 
@@ -388,10 +411,17 @@ def figure(studies: list[dict], stem: Path) -> list[Path]:
     ]
     units = len(factors) * len(PATH_ROWS) + max(len(factors) - 1, 0) * GROUP_GAP
     main_height, path_height = len(rows) * ROW, units * PATH_ROW
-    below = (BETWEEN + path_height + AXIS) if factors else 0.0
+    lines = []
+    if factors:
+        ratio = _same(studies, lambda s: s["settings"]["lambda_ratio"])
+        lines = path_header(ratio, factors)
+    # The title of option 6 stays beside the axis of the block above; every
+    # line under it moves the block of option 6 down.
+    between = BETWEEN + HEADER_PITCH * max(len(lines) - 1, 0)
+    below = (between + path_height + AXIS) if factors else 0.0
     height = TOP + main_height + AXIS + below + LEGEND + FOOT
     main_top = height - TOP
-    path_top = main_top - main_height - AXIS - BETWEEN
+    path_top = main_top - main_height - AXIS - between
     fig = style.plt.figure(figsize=(WIDTH, height))
     back = fig.add_axes([0.0, 0.0, 1.0, 1.0])
     back.set_xlim(0.0, WIDTH)
@@ -422,28 +452,26 @@ def figure(studies: list[dict], stem: Path) -> list[Path]:
         fontweight="medium",
     )
     if factors:
+        head = path_top + HEADER_PITCH * (len(lines) + 1)
         back.plot(
             [0.0, LEFT - 0.12],
-            [path_top + 0.4, path_top + 0.4],
+            [head + 0.14, head + 0.14],
             color=style.GRID,
             linewidth=0.5,
             zorder=1,
         )
         back.text(
             0.34,
-            path_top + 0.26,
+            head,
             r"6  The same design with another $\lambda$",
             va="center",
             fontsize=6.8,
             fontweight="bold",
         )
-        back.text(
-            0.34,
-            path_top + 0.13,
-            "what is reused from the problem above",
-            va="center",
-            fontsize=6.2,
-        )
+        for index, line in enumerate(lines, 1):
+            back.text(
+                0.34, head - HEADER_PITCH * index, line, va="center", fontsize=6.2
+            )
     for spot, factor, i in spots:
         y = path_top - (spot + 0.5) * PATH_ROW
         _marks(back, PATH_ROWS[i][2], y, 0.13)
