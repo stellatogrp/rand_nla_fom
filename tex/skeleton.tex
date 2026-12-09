@@ -16,6 +16,7 @@
 \usepackage{booktabs}
 \usepackage{algorithm}
 \usepackage{algorithmic}
+\usepackage{glossaries}
 \usepackage[hypertexnames=false]{hyperref}
 \usepackage{microtype,booktabs,enumitem,array,longtable}
 % Floats: keep figures on text pages near their paragraphs, build float pages
@@ -90,20 +91,67 @@ We can also emphasize that we allow randomized inner methods and show some high-
 \subsection{Contribution}
 \subsection{Prior Work}
 
-\section{Overview of General Framework and Outer Convergence Guarantees}
-The problem we consider for the remainder of this work is the inclusion problem
+\section{Overview of General Framework and Outer Convergence Guarantees \TODO{section title revision}}
+\subsection{Motivation}
+Let us consider the instructive example of applying the proximal operator to an $L$-smooth convex function $f$.
+It is known that for any stepsize $\gamma > 0$, the iterates produced by $x_{k+1} = \prox_{\gamma f}(x_k)$ converge to a minimizer of $f$ and that $f(x_k)-f^\star = O(\frac{1}{\gamma k})$.
+From this result, one would think that the best option is to simply increase the stepsize, also known as the proximal parameter, to the largest possible value.
+While this would reduce the number of proximal oracle calls, this result obscures the complexity of the oracle call itself.
+In practice, the proximal oracle call requires an iterative subroutine to approximate a solution of $\argmin_x\left\{ \gamma f(x) + \frac{1}{2}\|x-y\|^2 \right\}$.
+Note that the proximal subproblem objective is $1 + \gamma L$ Lipschitz and $1$-strongly convex, so vanilla gradient descent with the optimal constant stepsize converges to the true minimizer at a rate proportional to $\left( \frac{\gamma L}{\gamma_L + 2} \right)^\ell$, where $\ell$ is the number of inner iterations.
+The tradeoff in selecting the right choice of $\gamma$ becomes clear here: a larger $\gamma$ leads to more progress per proximal step, but requires a longer subroutine.
+On the other hand, a small $\gamma$ makes the inner iterative procedure easier, but leads to slower progress across outer iterations.
+This naturally raises the question of how to choose $\gamma$ such that the total number of subroutine steps, across all outer steps, is minimized.
+
+The \gls{PPM}, although a simple example, is instructive of tradeoffs present in many algorithms derived from monotone operator theory, such as the \gls{ADMM}.
+Very frequently one wishes to compute the resolvent of a maximal monotone operator, but this may be difficult or undesirable for a variety of reasons.
+Therefore, an iterative subroutine is employed to approximate the computation.
+This motivates the setting of the remainder of this work.
+
+\subsection{Reduced Operator}
+\citet{bredies2021degeneratepreconditionedproximalpoint} show that many first-order algorithms can be viewed as instances of the \gls{PPM} with a \emph{degenerate preconditioner}.
+In essence, the authors show that well-known operator splitting algorithms such as \gls{DRS} and \gls{ADMM}, among others, can be viewed as the linear transformation of a higher-dimensional \gls{PPM}, whose iterates correspond to intermediate computed values.
+As an example, we consider \gls{DRS}.
+\begin{proposition}\label{prop:drs-reduced-operator}
+    If we define
+    \begin{align}
+        \tilde{A} := \begin{bmatrix}
+            \tau A_1 & I & -I \\
+            -I & \tau A_2 & I \\
+            I & -I & 0 \\
+        \end{bmatrix}, \quad C := \begin{bmatrix}
+            I \\
+            -I \\
+            I \\
+        \end{bmatrix},
+    \end{align}
+    then the operator $(CC^\top + \tilde{A})^{-1}CC^\top$ is defined everywhere.
+    In particular, for any $w$, if $x_1 = J_{\tau A_1}(w)$, $x_2 = J_{\tau A_2}(2x_1-w)$, and $v = w - 2x_1+2x_2$, then
+    \begin{align}
+        Cw \in (CC^\top + \tilde{A})(x_1,x_2,v).
+    \end{align}
+    Moreover,
+    \begin{align}
+        C^\top (x_1,x_2,v) = w + J_{\tau A_2}(2J_{\tau A_1}(w)-w) - J_{\tau A_1}(w).
+    \end{align}
+\end{proposition}
+\Cref{prop:drs-reduced-operator} shows that the point $C^\top (x_1,x_2,v)$ corresponds to applying one \gls{DRS} iteration to $w$.
+Thus, analyzing \gls{DRS} is, in this sense, equivalent to analyzing the effects of repeatedly solving the inclusion $CC^\top u^+ \in (CC^\top + \tilde{A})u$ for $u$.
+
+\subsection{Setting}
+We consider the inclusion problem
 \begin{align}
     \text{find } x \text{ such that } 0 \in\Acal x, \label{eq:monotone-inclusion}
 \end{align}
-where $A:\Hcal\rightrightarrows\Hcal$ is a set-valued operator.
+where $A:\Hcal\rightrightarrows\Hcal$ is a set-valued operator on a Hilbert space $\Hcal$.
 
 We make the following assumption.
 \begin{assumption}\label{assumption:well-defined-resolvents}
     We assume that $\Acal$ is a maximal monotone operator $\Acal: \Hcal \rightrightarrows \Hcal$ on the Hilbert space $\Hcal$ with at least one zero: $\zer \Acal \neq\varnothing$.
-    We also assume that the map $\Ccal:\Dcal\to\Hcal$ is a bounded linear map between Hilbert spaces, that $\Ccal^*$ is surjective, and that $(\Ccal\Ccal^* + \gamma\Acal)^{-1}\Ccal\Ccal^*$ is defined everywhere.
+    We also assume that the map $\Ccal:\Dcal\to\Hcal$ is a bounded linear map between Hilbert spaces, that the adjoint map $\Ccal^*$ is surjective, and that $(\Ccal\Ccal^* + \gamma\Acal)^{-1}\Ccal\Ccal^*$ is defined everywhere.
 \end{assumption}
-% Assuming $A$ is monotone, the inclusion problem \Cref{eq:monotone-inclusion} includes positive semidefinite linear systems\footnote{Namely, the linear systems $Ax=b$ where $A+A^\top\succeq0$.}, convex optimization, and convex-concave minimax problems.
-
+Assuming $A$ is monotone, the inclusion problem \Cref{eq:monotone-inclusion} includes positive semidefinite\footnote{More broadly, the square linear systems $Ax=b$ where $A+A^\top\succeq0$.} linear systems, convex optimization, and convex-concave minimax problems.
+\TODO{should we motivate the reduced operator $B$ here or in the introduction?}
 \begin{definition}\label{def:b-definition}
 Define the operator $\Bcal$ by its graph as
 \begin{equation}
@@ -224,6 +272,8 @@ The following proposition shows that at stopping, the returned iterates provide 
     Applying the stopping rule $\norm{z_k} \leq \delta$ from \Cref{alg:main-algorithm} (line 4) completes the proof.
 \end{proof}
 
+\subsection{Convergence}
+
 The next lemma is needed to show the convergence of \Cref{alg:main-algorithm}.
 \begin{lemma}\label{lem:exact-inexact-graph-pair-inequalities}
     The resolvent $J$ and its fixed-point residual $R := I - J$ are firmly nonexpansive.
@@ -233,14 +283,6 @@ The next lemma is needed to show the convergence of \Cref{alg:main-algorithm}.
         \gamma z &= R(\gamma z + y), \label{eq:fixed-point-identity-z} \\
         \norm{y-J(w)}^2 + \norm{\gamma z-R(w)}^2 &\leq \norm{\gamma z + y - w}^2. \label{eq:graph-error-component-bound}
     \end{align}
-    If the pair $(y,z)$ passes the relative error test, then we also have
-    \begin{align}
-        (1-\sigma)\norm{y-w} \leq &\norm{R(w)} \leq (1+\sigma)\norm{y-w}, \label{eq:fixed-point-resolvent-bound} \\
-        (1-\sigma)\norm{y-w} \leq &\norm{\gamma z} \leq (1+\sigma)\norm{y-w}, \label{eq:fixed-point-update-bound}\\
-        \norm{\gamma z + y - w} &\leq \frac{\sigma}{1-\sigma}\norm{R(w)}, \label{eq:fixed-point-vs-error-bound}\\
-        \norm{\gamma z} &\leq \frac{\norm{R(w)}}{1-\sigma}.\label{eq:fixed-point-update-vs-resolvent-bound}
-    \end{align}
-    Moreover, $\norm{R(w)} \leq \dist{(w,\zer \Bcal)}$.
 \end{lemma}
 \begin{proof}
     For the first equation, note that $y = \Ccal^*u$ and thus
@@ -266,14 +308,27 @@ The next lemma is needed to show the convergence of \Cref{alg:main-algorithm}.
     \end{align}
     Note that since $w = y+\gamma z$ with $z \in \Bcal y$, we have $y = J(w)$ and $\gamma z = R(w)$.
     That is, \Cref{eq:component-bound-expansiveness} states $\norm{w_1-w_2}^2 \geq \norm{R(w_1)-R(w_2)}^2 + \norm{J(w_1)-J(w_2)}^2$ for all $w_1$ and $w_2$.
+\end{proof}
 
+When the iterates satisfy the relative error criterion, we can say even more about the residuals $\norm{R(w)}$ and $\norm{\gamma z}$.
+\begin{lemma}\label{lem:exact-graph-pair-relative-error-inequalities}
+    If the pair $(y,z)$ passes the relative error test, then we have
+    \begin{align}
+        (1-\sigma)\norm{y-w} \leq &\norm{R(w)} \leq (1+\sigma)\norm{y-w}, \label{eq:fixed-point-resolvent-bound} \\
+        (1-\sigma)\norm{y-w} \leq &\norm{\gamma z} \leq (1+\sigma)\norm{y-w}, \label{eq:fixed-point-update-bound}\\
+        \norm{\gamma z + y - w} &\leq \frac{\sigma}{1-\sigma}\norm{R(w)}, \label{eq:fixed-point-vs-error-bound}\\
+        \norm{\gamma z} &\leq \frac{\norm{R(w)}}{1-\sigma}.\label{eq:fixed-point-update-vs-resolvent-bound}
+    \end{align}
+    Moreover, $\norm{R(w)} \leq \dist{(w,\zer \Bcal)}$.
+\end{lemma}
+\begin{proof}
     Let $e = \gamma z + y -w$, the graph residual.
     Note that $w + e = \gamma z + y$.
     Since $y = J(\gamma z + y) = J(w+e)$,
     \begin{equation}
         \gamma z = w + e - y = w + e - J(w+e) = (I-J)(w+e) = R(w+e).
     \end{equation}
-    Thus, using the resolvent identities $y= J(\gamma z +y)$ and $\gamma z = R(\gamma z + y)$ \Cref{eq:resolvent-identity-y,eq:fixed-point-identity-z} and the component bound $\norm{w_1-w_2}^2 \geq \norm{\gamma z_1 - \gamma z_2}^2 + \norm{y_1 - y_2}^2$ \Cref{eq:component-bound-expansiveness} with $w_1 = w+e$ and $w_2 = w$,
+    Thus, using the resolvent identities $y= J(\gamma z +y)$ and $\gamma z = R(\gamma z + y)$ \Cref{eq:resolvent-identity-y,eq:fixed-point-identity-z} and the component bound $\norm{w_1-w_2}^2 \geq \norm{\gamma z_1 - \gamma z_2}^2 + \norm{y_1 - y_2}^2$ in \Cref{eq:component-bound-expansiveness} with $w_1 = w+e$ and $w_2 = w$,
     \begin{align}
         \norm{e}^2 = \norm{(w+e)-w}^2 &\geq \norm{R(w+e)-R(w)}^2 + \norm{J(w+e)-J(w)}^2 \\
         &= \norm{R(\gamma z + y)-R(w)}^2 + \norm{J(\gamma z + y)-J(w)}^2 \\
@@ -305,7 +360,8 @@ The next lemma is needed to show the convergence of \Cref{alg:main-algorithm}.
     \end{align}
     Taking infimums shows the desired result.
 \end{proof}
-Using \Cref{lem:exact-inexact-graph-pair-inequalities}, we can prove that $\dist(w_k,\zer B)$ is monotonically decreasing.
+
+Using \Cref{lem:exact-inexact-graph-pair-inequalities,lem:exact-graph-pair-relative-error-inequalities}, we can prove that $\dist(w_k,\zer B)$ is monotonically decreasing.
 \begin{lemma}\label{lem:one-step-decrease-inequality}
     For an accepted pair with $w^+ = w - \gamma z$ and any $w^\star\in\zer \Bcal$, 
     \begin{align}
@@ -330,15 +386,15 @@ Using \Cref{lem:exact-inexact-graph-pair-inequalities}, we can prove that $\dist
         \norm{w - w^\star}^2 &\geq \norm{w-\gamma z - w^\star}^2 - \norm{e}^2 + \norm{e - \gamma z}^2 \\
         &=  \norm{w-\gamma z - w^\star}^2 - \norm{\gamma z + y - w}^2 + \norm{w-y}^2.
     \end{align}
-    Applying the relative error rule, $\norm{e} \leq \sigma\norm{y-w}$, and \Cref{lem:exact-inexact-graph-pair-inequalities} yields 
+    Applying the relative error rule, $\norm{e} \leq \sigma\norm{y-w}$, and \Cref{lem:exact-graph-pair-relative-error-inequalities} yields 
     \begin{align}
         \norm{w-\gamma z - w^\star}^2 &\leq \norm{w - w^\star}^2 + \norm{\gamma z + y - w}^2 - \norm{w-y}^2 \\
         &\leq \norm{w - w^\star}^2 + \sigma^2 \norm{y - w}^2 - \norm{w-y}^2 \\
         &= \norm{w - w^\star}^2 - (1 - \sigma^2)\norm{w-y}^2 \\
         &\leq \norm{w - w^\star}^2 - \frac{(1 - \sigma^2)}{(1+\sigma)^2}\norm{\gamma z}^2.
     \end{align}
-    The last inequality uses $\norm{\gamma z}\leq(1+\sigma)\norm{y-w}$ from the update bound \Cref{eq:fixed-point-update-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities}, which yields the first bound.
-    Using $\norm{R(w)}\leq(1+\sigma)\norm{y-w}$ from the residual bound \Cref{eq:fixed-point-resolvent-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities} instead gives the second.
+    The last inequality uses $\norm{\gamma z}\leq(1+\sigma)\norm{y-w}$ from the update bound \Cref{eq:fixed-point-update-bound} of \Cref{lem:exact-graph-pair-relative-error-inequalities}, which yields the first bound.
+    Using $\norm{R(w)}\leq(1+\sigma)\norm{y-w}$ from the residual bound \Cref{eq:fixed-point-resolvent-bound} of \Cref{lem:exact-graph-pair-relative-error-inequalities} instead gives the second.
 \end{proof}
 The descent inequalities of \Cref{lem:one-step-decrease-inequality} show how the inexactness, through the parameter $\sigma$, affects the convergence of \Cref{alg:main-algorithm}.
 These results immediately imply the $O(K^{-1})$ convergence of \Cref{alg:main-algorithm}.
@@ -404,7 +460,7 @@ Under an error bound guarantee, we obtain linear convergence of the method, wher
     \end{align}
     Unraveling the recursion completes the proof of the first inequality.
     
-    Next, by the bound \Cref{eq:fixed-point-update-vs-resolvent-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities}, $\norm{z_k}\leq \frac{\dist(w_k,\zer \Bcal)}{\gamma(1-\sigma)}$ for updates passing the relative error test.
+    Next, by the bound \Cref{eq:fixed-point-update-vs-resolvent-bound} of \Cref{lem:exact-graph-pair-relative-error-inequalities}, $\norm{z_k}\leq \frac{\dist(w_k,\zer \Bcal)}{\gamma(1-\sigma)}$ for updates passing the relative error test.
     Thus, a sufficient condition for stopping is $\dist(w_k,\zer \Bcal)\leq (1-\sigma)\gamma\delta$, which happens after at most 
     \begin{align}
         \frac{\log\left[ \dist(w_0,\zer \Bcal)^2 \right] - \log\left[ (1-\sigma)^2\gamma^2\delta^2 \right]}{\log\frac{1}{\omega}}
