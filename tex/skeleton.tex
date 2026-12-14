@@ -93,7 +93,29 @@ We can also emphasize that we allow randomized inner methods and show some high-
 
 \section{Overview of General Framework and Outer Convergence Guarantees \TODO{section title revision}}
 \subsection{Motivation}
-Let us consider the instructive example of applying the proximal operator to an $L$-smooth convex function $f$.
+Let us consider the instructive example of applying a relatively inexact \gls{PPM} $L$-smooth convex function $f$.
+The algorithm in question is 
+\begin{algorithm}
+\caption{Relatively inexact \gls{PPM}}\label{alg:inexact-ppm}
+\begin{algorithmic}[1]
+\STATE \textbf{Initialize:} $x_0 \in \R^n$, inexactness $\sigma \in [0,1)$, outer stepsize $\gamma > 0$, inner stepsize $\eta$
+\FOR{$k = 0, 1, 2, \ldots$}
+    \FOR{$\ell = 0, 1, 2, \ldots, s$}
+        \STATE Update $x_{k+1}^{\ell+1} \leftarrow x_{k+1}^\ell - \eta\left( \gamma\nabla f(x_{k+1}^\ell) + x_{k+1}^\ell - x_k \right)$
+    \ENDFOR
+    \IF {$\norm{\nabla f(x_{k+1}^\ell)} \leq \delta$}
+        \STATE $x_{k+1} \leftarrow x_{k+1}^\ell$.
+        \RETURN $x_{k+1}$.
+    \ENDIF
+    \IF {$\norm{x_{k+1}^\ell + \gamma\nabla f(x_{k+1}^\ell) - x_k} \leq \sigma \norm{x_{k+1}^\ell - x_{k}}$}
+        \STATE Set $x_{k+1} \leftarrow x_k - \gamma \nabla f(x_{k+1}^\ell)$.
+    \ELSE
+        \STATE Go to line 3.
+    \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+
 It is known that for any stepsize $\gamma > 0$, the iterates produced by $x_{k+1} = \prox_{\gamma f}(x_k)$ converge to a minimizer of $f$ and that $f(x_k)-f^\star = O(\frac{1}{\gamma k})$.
 From this result, one would think that the best option is to simply increase the stepsize, also known as the proximal parameter, to the largest possible value.
 While this would reduce the number of proximal oracle calls, this result obscures the complexity of the oracle call itself.
@@ -403,28 +425,26 @@ These results immediately imply the $O(K^{-1})$ convergence of \Cref{alg:main-al
     \begin{align}
         \sum_{k=0}^{K-1}\norm{\gamma z_k}^2 &\leq \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma}.
     \end{align}
-    As a result, 
+    As a result,
     \begin{equation}
         \min_{k=0,\dots,K-1}\norm{\Ccal z_k} \leq \frac{\norm{\Ccal}\sqrt{1+\sigma}\dist{(w_0,\zer \Bcal)}}{\gamma\sqrt{(1-\sigma)K}}.
     \end{equation}
-    Moreover, if $K_\delta$ is the number of accepted updates before returning a point satisfying  $\norm{z_{K_\delta}} \leq \delta$ (the terminal test of \Cref{alg:main-algorithm}), then
+    Moreover, \Cref{alg:main-algorithm} returns a point with $\norm{z_{K_\delta}}\leq\delta$, and the number of accepted updates $K_\delta$ satisfies
     \begin{align}
         K_{\delta} \leq \left\lfloor \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{\gamma^2\delta^2(1-\sigma)} \right\rfloor =: K_{\delta}^+.
     \end{align}
-    Moreover, if $K_\delta > 0$, then $K_\delta < K_\delta^+$.
+    If $K_\delta>0$, the inequality is strict without the floor.
 \end{theorem}
 \begin{proof}
-    The first two claims follow immediately from the telescoping identity of \Cref{lem:one-step-decrease-inequality} and an application of \Cref{prop:certificate}.
-    The last claim follows from the fact that for all iterations before $K_\delta$, the accepted iterate satisfies $\norm{z_k} > \delta$.
-    Therefore, applying the first claim with $K = K_\delta$,
+    The first two claims follow immediately from the telescoping identity of \Cref{lem:one-step-decrease-inequality} and \Cref{prop:certificate}.
+    Until iteration $K_\delta$, the terminal test fails but the relative test passes, and thus
     \begin{align}
-        \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma} \geq \sum_{k=0}^{K_\delta-1}\norm{\gamma z_k}^2 &\geq K_\delta \gamma^2\delta^2,
+            \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma} \geq \sum_{k=0}^{K-1}\norm{\gamma z_k}^2 &> K \gamma^2\delta^2.
     \end{align}
-    where the second inequality is strict if $K_\delta\geq1$ and trivial if $K_\delta = 0$.
-    Recognizing that $K_\delta$ is an integer and rearranging yields the result.
+    Thus $K\leq K_\delta^+$ after taking floors.
 \end{proof}
 \begin{corollary}
-    Using \Cref{thm:convergence-guarantee} and setting $\delta=0$, we find $\min_{k=0,\dots,K-1}\norm{z_k}^2 = o(K^{-1})$.
+    If we remove the termination test ($\delta = 0$), an infinite sequence of accepted updates satisfies $\min_{k=0,\dots,K-1}\norm{z_k}^2=o(K^{-1})$.
 \end{corollary}
 \begin{proof}
     From the first part of \Cref{thm:convergence-guarantee}, we know that $\sum_{k=0}^{\infty}\norm{\gamma z_k}^2 \leq \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma}$.
@@ -433,8 +453,30 @@ These results immediately imply the $O(K^{-1})$ convergence of \Cref{alg:main-al
         \frac{K}{2}\min_{k=0,\dots,K-1}\norm{\gamma z_k}^2 &\leq \sum_{k=\lfloor\frac{K}{2}\rfloor}^{K-1}\norm{\gamma z_k}^2 \leq \sum_{k=\lfloor\frac{K}{2}\rfloor}^{\infty}\norm{\gamma z_k}^2 \to 0
     \end{align}
     as $K\to\infty$.
-    As $\gamma > 0$, we see that $\min_{k=0,\dots,K-1}\norm{z_k}^2 = o(K^{-1})$.
+    Since $\gamma > 0$, we have the desired asymptotic convergence rate.
 \end{proof}
+In general, it is not possible to guarantee that every inner loop terminates when the terminal test of \Cref{alg:main-algorithm} is removed, i.e., when only the relative error test is used.
+We show this with a simple example.
+This phenomenon has already been noted in~\citet{EcksteinRelativeError2018}.
+\begin{example}[An Infinite Inner Loop]
+\label{ex:infinite-inner-loop}
+Suppose $\Hcal=\Dcal=\R$, $\Ccal=1$, $\gamma=1$, and $\Acal=I$.
+This is equivalent to minimizing $f(x)=\frac{1}{2}x^2$.
+A valid graph pair has $z=u=y$ and error $e=z+y-w=2u-w$.
+At the exact outer fixed point $w=0$, take $u^l=z^l=\alpha^{l/2}$ for $0<\alpha<1$, so $u^0 = 1$ (superscripts denote inner iterations, as throughout). 
+Then $|e^l|^2=4\alpha^l=\alpha^l|e^0|^2$, but
+\begin{align}
+    |e^l|=2|u^l|>\sigma|u^l-w| \qquad(0<\sigma<1) 
+\end{align}
+at every finite index.
+Consequently, a purely relative error criterion does not guarantee termination.
+The terminal condition $|z^l|=\alpha^{l/2}\leq\delta$ does terminate for every $\delta>0$.
+This shows why merely declaring the outer point to be a fixed point, or invoking convergence of $e^l$ to zero, does not justify finite inner termination.
+
+However, we note that the error bound \Cref{eq:graph-error-component-bound} implies that if $R(w) \neq 0$ and the inner procedure has finite error guarantees, then the inner loop will terminate.
+We investigate the inner loop complexity more thoroughly in \Cref{sec:inner-work-guarantees}.
+\end{example}
+
 \Cref{thm:convergence-guarantee} bounds the number of iterations until stopping, and \Cref{prop:certificate} shows that the returned iterates certify the error at stopping.
 Under an error bound guarantee, we obtain linear convergence of the method, where the contraction factor is attenuated by the inexactness of the method.
 \begin{theorem}\label{thm:error-bound-outer-convergence-guarantee}
@@ -505,4 +547,5 @@ In no particular order, candidates for examples of applications of the framework
 \end{enumerate}
 
 
+\printbibliography
 \end{document}

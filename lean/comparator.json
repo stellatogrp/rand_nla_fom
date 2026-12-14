@@ -1,0 +1,34 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": [
+    "Paper.reduced_operator_properties",
+    "Paper.terminal_certificate",
+    "Paper.exact_inexact_graph_bounds",
+    "Paper.one_step_decrease",
+    "Paper.outer_convergence",
+    "Paper.best_iterate_residual",
+    "Paper.infinite_inner_loop",
+    "Paper.error_bound_outer_convergence",
+    "Paper.stopping_time_concentration",
+    "Paper.warm_start_bounds",
+    "Paper.beta_bound",
+    "Paper.total_inner_work_bound",
+    "Paper.total_inner_work_concentration",
+    "Paper.deterministic_inner_work",
+    "Paper.relaxed_inexact_ppm",
+    "Paper.check_frequency_s_star",
+    "Paper.proximal_gradient_descent",
+    "Paper.proximal_accelerated_gradient",
+    "Paper.douglas_rachford_specialization",
+    "Paper.admm_specialization",
+    "Paper.davis_yin_specialization",
+    "Paper.necessary_logarithm",
+    "Paper.quadratic_accuracy_lower_bound"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ]
+}

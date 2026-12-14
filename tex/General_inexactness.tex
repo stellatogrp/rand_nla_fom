@@ -16,6 +16,7 @@
 \usepackage{booktabs}
 \usepackage{algorithm}
 \usepackage{algorithmic}
+\usepackage{glossaries}
 \usepackage[hypertexnames=false]{hyperref}
 \usepackage{microtype,booktabs,enumitem,array,longtable}
 % Floats: keep figures on text pages near their paragraphs, build float pages
@@ -74,8 +75,9 @@
 \begin{abstract}
     We consider a monotone inclusion problem in a Hilbert space.
     Under mild assumptions, it is known that the proximal point method converges to a zero of the operator, even with inexact computations of the resolvent.
-    We extend this analysis to get an explicit $O(1/k)$ nonasymptotic convergence rate of the squared fixed point residual and an asymptotic $o(1/k)$ convergence rate, as well as a linear convergence rate in the presence of an error bound.
-    Assuming access to a linearly convergent iterative procedure to compute the resolvent, we show that the method requires $O(\varepsilon^{-2})$ inner steps to find a point with $\dist(0,\Acal u) \leq\varepsilon$ for a general monotone inclusion problem.
+    We prove an explicit $O(1/k)$ bound on the smallest squared fixed-point residual among the first $k$ accepted updates and an asymptotic $o(1/k)$ rate for this quantity.
+    Under an error bound, the squared distance to the solution set decreases linearly.
+    Assuming access to a linearly convergent iterative procedure to compute the resolvent, we show that the method requires $O(\varepsilon^{-2})$ inner steps in expectation to find a point with $\dist(0,\Acal u) \leq\varepsilon$ for a general monotone inclusion problem.
     We validate our theoretical findings on numerical experiments and show that many popular algorithms are special cases of our framework and benefit from inexact computations.
 \end{abstract}
 \section{Introduction}
@@ -95,8 +97,8 @@ As an example, we consider the conic optimization problem
         \text{subject to} & Ex=z,
     \end{array}
 \end{equation}
-where $x\in\R^n$ and $z\in\R^m$ are the optimization variables, $E\in\R^{m\times n}$, $f$ is a smooth objective function, and $\mathcal{C}$ is a convex cone.
-This can be rewritten in a monotone inclusion form \Cref{eq:monotone-inclusion} by considering the operator 
+where $x\in\R^n$ and $z\in\R^m$ are the optimization variables, $E\in\R^{m\times n}$, $f$ is a smooth convex objective function, and $\mathcal{C}$ is a closed convex cone.
+For $c>0$, consider the monotone operator
 \begin{align}
     \Acal_E=\begin{bmatrix}
         \frac{1}{c}\partial f& E^\top &- E^\top \\
@@ -105,7 +107,7 @@ This can be rewritten in a monotone inclusion form \Cref{eq:monotone-inclusion} 
     \end{bmatrix}
 \end{align}
 where $\mathcal{N}_{\mathcal{C}}$ is the normal cone operator of $\mathcal{C}$.
-The operator $\Acal_E$ encodes the KKT conditions of the conic optimization problem \Cref{eq:conic-example}.
+The operator $\Acal_E$ encodes the \gls{KKT} conditions of the conic optimization problem \Cref{eq:conic-example}.
 
 A popular method for solving the monotone inclusion \Cref{eq:monotone-inclusion} is the proximal point method (PPM): for a stepsize $\gamma$, each iteration solves the backward inclusion $x_k \in (I + \gamma\Acal)x_{k+1}$.
 However, solving the inclusion subproblem in these algorithms can be difficult and makes each iteration expensive.
@@ -476,34 +478,36 @@ Similar results to \Cref{prop:certificate,lem:exact-inexact-graph-pair-inequalit
 \end{proof}
 
 Using \Cref{lem:one-step-decrease-inequality}, we immediately obtain the following finite termination guarantee on \Cref{alg:stopping-time-algorithm}.
-We remark that this matches well-known results on the $o(k^{-1})$ convergence rate of the squared fixed point residual.
 \begin{theorem}\label{thm:convergence-guarantee}
     After $K$ accepted updates,
     \begin{align}
         \sum_{k=0}^{K-1}\norm{\gamma z_k}^2 &\leq \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma}.
     \end{align}
-    As a result, 
+    For $K\geq1$, this gives
     \begin{equation}
         \min_{k=0,\dots,K-1}\norm{\Ccal z_k} \leq \frac{\norm{\Ccal}\sqrt{1+\sigma}\dist{(w_0,\zer \Bcal)}}{\gamma\sqrt{(1-\sigma)K}}.
     \end{equation}
-    Moreover, if $K_\delta$ is the number of accepted updates before returning a point satisfying  $\norm{z_{K_\delta}} \leq \delta$ (the terminal test of \Cref{alg:stopping-time-algorithm}), then
+    If additionally, $\delta>0$ and the inner procedure eventually passes either the terminal or relative error test, then \Cref{alg:stopping-time-algorithm} returns a point with $\norm{z_{K_\delta}}\leq\delta$, and the number of accepted updates $K_\delta$ satisfies
     \begin{align}
         K_{\delta} \leq \left\lfloor \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{\gamma^2\delta^2(1-\sigma)} \right\rfloor =: K_{\delta}^+.
     \end{align}
-    Moreover, if $K_\delta > 0$, then $K_\delta < K_\delta^+$.
+    If $K_\delta>0$, the inequality is strict without the floor.
 \end{theorem}
+Before detailing the proof, we remark that under \Cref{assumption:inner-work-contraction} the inner procedure will always terminate.
+This assumption is analogous to assuming that one has access to a gradient-descent like method (or better) for solving an unconstrained strongly convex problem.
 \begin{proof}
     The first two claims follow immediately from the telescoping identity of \Cref{lem:one-step-decrease-inequality} and \Cref{prop:certificate}.
-    The last claim follows from the fact that for all iterations before $K_\delta$, the accepted iterate satisfies $\norm{z_k} > \delta$.
-    Therefore, applying the first claim with $K = K_\delta$,
+    Suppose we have accepted $K\geq 1$ updates.
+    At each update the terminal test fails and the relative test passes, so
     \begin{align}
-            \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma} \geq \sum_{k=0}^{K_\delta-1}\norm{\gamma z_k}^2 &\geq K_\delta \gamma^2\delta^2,
+            \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma} \geq \sum_{k=0}^{K-1}\norm{\gamma z_k}^2 &> K \gamma^2\delta^2.
     \end{align}
-    where the second inequality is strict if $K_\delta\geq1$ and trivial if $K_\delta = 0$.
-    Recognizing that $K_\delta$ is an integer and rearranging yields the result.
+    Thus $K\leq K_\delta^+$ after taking floors.
+    Accepting $K_\delta^++1$ accepted updates is therefore impossible.
+    Moreover, since each inner solve finishes, the terminal test must pass by outer iteration $K_\delta^+$.
 \end{proof}
-\begin{corollary}
-    Using \Cref{thm:convergence-guarantee} and setting $\delta=0$, we find $\min_{k=0,\dots,K-1}\norm{z_k}^2 = o(K^{-1})$.
+\begin{corollary}\label{cor:best-iterate-residual}
+    If we remove the termination test ($\delta = 0$), an infinite sequence of accepted updates satisfies $\min_{k=0,\dots,K-1}\norm{z_k}^2=o(K^{-1})$.
 \end{corollary}
 \begin{proof}
     From the first part of \Cref{thm:convergence-guarantee}, we know that $\sum_{k=0}^{\infty}\norm{\gamma z_k}^2 \leq \frac{(1+\sigma)\dist{(w_0,\zer \Bcal)}^2}{1-\sigma}$.
@@ -514,10 +518,27 @@ We remark that this matches well-known results on the $o(k^{-1})$ convergence ra
     as $K\to\infty$.
     Since $\gamma > 0$, we have the desired asymptotic convergence rate.
 \end{proof}
-\begin{remark}
-    By \Cref{lem:exact-inexact-graph-pair-inequalities}, bounds on $\norm{\gamma z_k}$ can be converted into bounds on $\norm{R(w)}$.
-    For brevity, we omit them here.
-\end{remark}
+In general, it is not possible to guarantee that every inner loop terminates when the terminal test of \Cref{alg:stopping-time-algorithm} is removed, i.e., when only the relative error test is used.
+We show this with a simple example.
+This phenomenon has already been noted in~\citet{EcksteinRelativeError2018}.
+\begin{example}[An Infinite Inner Loop]
+\label{ex:infinite-inner-loop}
+Suppose $\Hcal=\Dcal=\R$, $\Ccal=1$, $\gamma=1$, and $\Acal=I$.
+This is equivalent to minimizing $f(x)=\frac{1}{2}x^2$.
+A valid graph pair has $z=u=y$ and error $e=z+y-w=2u-w$.
+At the exact outer fixed point $w=0$, take $u^l=z^l=\alpha^{l/2}$ for $0<\alpha<1$, so $u^0 = 1$ (superscripts denote inner iterations, as throughout). 
+Then $|e^l|^2=4\alpha^l=\alpha^l|e^0|^2$, but
+\begin{align}
+    |e^l|=2|u^l|>\sigma|u^l-w| \qquad(0<\sigma<1) 
+\end{align}
+at every finite index.
+Consequently, a purely relative error criterion does not guarantee termination.
+The terminal condition $|z^l|=\alpha^{l/2}\leq\delta$ does terminate for every $\delta>0$.
+This shows why merely declaring the outer point to be a fixed point, or invoking convergence of $e^l$ to zero, does not justify finite inner termination.
+
+However, we note that the error bound \Cref{eq:graph-error-component-bound} implies that if $R(w) \neq 0$ and the inner procedure has finite error guarantees, then the inner loop will terminate.
+We investigate the inner loop complexity more thoroughly in \Cref{sec:inner-work-guarantees}.
+\end{example}
 
 In essence, \Cref{thm:convergence-guarantee} shows how many iterations are required before stopping, and \Cref{prop:certificate} guarantees the accuracy of the iterate at halting.
 We now show that under an error bound guarantee, we obtain linear convergence of the method, where the contraction factor is attenuated by the inexactness of the method.
@@ -527,15 +548,17 @@ We now show that under an error bound guarantee, we obtain linear convergence of
     \begin{align}
         \dist(w_k,\zer \Bcal) \leq \Lambda \norm{R(w_k)}
     \end{align}
-    for all $k$, where $\Lambda \geq 1$, we find that
+    at each accepted update, with $\Lambda\geq1$, every outer iterate passing the relative error test satisfies
     \begin{align}
         \dist(w_k,\zer \Bcal)^2 &\leq \left( 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)} \right)^k \dist(w_0,\zer \Bcal)^2.
     \end{align}
-    Moreover, the stopping time $K_\delta = \min\left\{ k \mid \norm{z_k} \leq \delta \right\}$ obeys
-    \begin{align}
-        K_\delta &\leq \frac{\log\left[ \dist(w_0,\zer \Bcal)^2 \right] - \log\left[ (1-\sigma)^2\gamma^2\delta^2 \right]}{\log\frac{1}{\omega}},
-    \end{align}
-    where $\omega = 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)}$.
+    Under the finite inner loop assumptions of \Cref{thm:convergence-guarantee}, let $\omega=1-\frac{1-\sigma}{\Lambda^2(1+\sigma)}$.
+    If $\dist(w_0,\zer\Bcal)>\gamma\delta(1-\sigma)$ and $\omega\in(0,1)$, the number of accepted updates of \Cref{alg:stopping-time-algorithm} satisfies
+    \begin{equation}
+        K_\delta \leq \left\lceil\frac{\log(\frac{\dist(w_0,\zer\Bcal)^2}{(\gamma\delta(1-\sigma))^2})}{\log(1/\omega)}\right\rceil.
+    \end{equation}
+    If $\dist(w_0,\zer\Bcal)\leq \gamma\delta(1-\sigma)$, then $K_\delta=0$.
+    If $\omega=0$ and $\dist(w_0,\zer\Bcal)>\gamma\delta(1-\sigma)$, then $K_\delta\leq 1$.
 \end{theorem}
 \begin{proof}
     From \Cref{lem:one-step-decrease-inequality},
@@ -546,11 +569,14 @@ We now show that under an error bound guarantee, we obtain linear convergence of
     Unraveling the recursion completes the proof of the first inequality.
     
     Next, by the bound \Cref{eq:fixed-point-update-vs-resolvent-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities}, $\norm{z_k}\leq \frac{\dist(w_k,\zer \Bcal)}{\gamma(1-\sigma)}$ for updates passing the relative error test.
-    Thus, a sufficient condition for stopping is $\dist(w_k,\zer \Bcal)\leq (1-\sigma)\gamma\delta$, which happens after at most 
+    Thus, $\dist(w_k,\zer\Bcal)>\gamma\delta(1-\sigma)$ for all accepted updates.
+    The contraction property in the previous paragraph shows that $K_\delta\leq n$ for any integer $n\geq 0$ such that $\omega^n \dist(w_0,\zer\Bcal)^2\leq (\gamma\delta(1-\sigma))^2$.
+    For $\dist(w_0,\zer\Bcal)>\gamma\delta(1-\sigma)$ and $0<\omega<1$, the smallest such integer is 
     \begin{align}
-        \frac{\log\left[ \dist(w_0,\zer \Bcal)^2 \right] - \log\left[ (1-\sigma)^2\gamma^2\delta^2 \right]}{\log\frac{1}{\omega}}
+        \left\lceil\frac{\log(\frac{\dist(w_0,\zer\Bcal)^2}{(\gamma\delta(1-\sigma))^2})}{\log(1/\omega)}\right\rceil.
     \end{align}
-    accepted updates, with  $\omega = 1 - \frac{1-\sigma}{\Lambda^2(1+\sigma)}$.
+    If the initialization satisfies $\dist(w_0,\zer\Bcal)\leq \gamma\delta(1-\sigma)$, then there are no accepted updates.
+    On the other hand, one accepted update makes the distance zero when $\omega=0$.
 \end{proof}
 
 \begin{remark}
@@ -570,7 +596,8 @@ We begin with some definitions to establish the setting of the problem.
     In particular $w_k$, $R(w_k)$, the warm start of the $k$th inner solve, and the event $\{K_\delta \geq k\}$ are $\Fcal_k$-measurable.
     We write $N_k$ for the number of inner iterations performed during outer iteration $k$.
 \end{definition}
-
+For brevity, we drop the conditioning on $\Fcal_0$ from the statements of our results.
+Equivalently, one can take the initialization of \Cref{alg:stopping-time-algorithm} to be a fixed deterministic quantity and proceed.
 \begin{assumption}\label{assumption:inner-work-contraction}
     We assume that the inner procedure referred to in \Cref{alg:stopping-time-algorithm} has a guarantee of the form
     \begin{align}
@@ -719,7 +746,7 @@ Combining \Cref{thm:stopping-time-concentration,lem:warm-start-bounds} yields a 
         \Expect\left[\sum_{k=0}^{K_\delta}N_k\right] = \sum_{k=0}^\infty\Expect\left[\mathbf{1}_{\{K_\delta\geq k\}}\Expect_k[N_k]\right] \leq \sum_{k=0}^\infty\Expect\left[\mathbf{1}_{\{K_\delta\geq k\}}T_k\right] = \Expect\left[\sum_{k=0}^{K_\delta}T_k\right].
     \end{align}
     Taking expectations in the almost sure bound yields the theorem.
-    All quantities are finite because $K_\delta\leq K_\delta^+$ almost surely (\Cref{thm:convergence-guarantee}).
+    Note that we used the fact that $K_\delta \leq K_{\delta}^+$ (a deterministic upper bound) and applying the bound $T_k$ shows the random sum $\sum_{k=0}^{K_\delta}T_k$ is $L^1$.
 
     Lastly, by \Cref{thm:convergence-guarantee}, $K_\delta \leq K_\delta^+ = O(\delta^{-2})$.
     Thus, $\Expect\left[\sum_{k=0}^{K_\delta}N_k\right] = O(\delta^{-2})$.
@@ -727,7 +754,7 @@ Combining \Cref{thm:stopping-time-concentration,lem:warm-start-bounds} yields a 
 
 \begin{remark}
     The $\log(\delta^{-1})$ term cannot in general be omitted from a bound in terms of the actual number of outer updates.
-    \Cref{prop:necessary-logarithm} gives a fixed smooth convex instance with $K_\delta=1$ whose total inner work has exactly the logarithmic leading term in \Cref{eq:total-inner-work-bound}.
+    \Cref{prop:necessary-logarithm} shows an example with $K_\delta=1$ whose total inner work differs from \Cref{eq:total-inner-work-bound} by at most a constant as $\delta\downarrow0$.
     Separately, \Cref{prop:quadratic-accuracy-lower-bound} gives a family attaining $\Theta(\delta^{-2})$ total inner work with fixed algorithm parameters and bounded initialization quantities.
 \end{remark}
 
@@ -777,8 +804,9 @@ The proof uses the exponential supermartingale method described by \citet{Howard
         \Expect_k[\exp(\theta N_k)]
         &=1+(\exp(s\theta)-1)
             \sum_{j=0}^{\infty}\exp(s\theta j)\prob_k(N_k>sj)\\
-        &\leq\exp(s\theta l_k)\left(1+A_\theta  \alpha^{s\lceil l_k\rceil-l_k}\right).
+        &\leq \exp(s\theta\lceil l_k\rceil)\left(1+A_\theta\alpha^{s(\lceil l_k\rceil-l_k)}\right).
     \end{align}
+    Here we split the tail sum at $j=\lceil l_k\rceil$ and sum the geometric series on each side.
     The function $d\mapsto\exp(s\theta d)(1+A_\theta \alpha^{sd})$ is a sum of two exponentials and is convex on $[0,1]$.
     Its values at both endpoints equal $\frac{(1- \alpha^s )\exp(s\theta)}{1- \alpha^s \exp(s\theta)}$.
     Consequently,
@@ -826,12 +854,13 @@ The proof uses the exponential supermartingale method described by \citet{Howard
     \end{align}
     gives
     \begin{align}
-        \prob\left( \sum_{k=0}^{ K_\delta} \left(N_k- s l_k - \frac{s}{1-\alpha^s} \right) > \frac{\sqrt{2 (K_\delta^+ + 1) \log(1/\eta)+ \log(1/\eta) } }{\log(1/\alpha)} \right) \leq \exp(- \log(1/\eta) ).
+        \prob\left( \sum_{k=0}^{ K_\delta} \left(N_k- s l_k - \frac{s}{1-\alpha^s} \right) >
+        \frac{\sqrt{2(K_\delta^+ + 1)\log(1/\eta)}+\log(1/\eta)}{\log(1/\alpha)} \right) \leq \exp(- \log(1/\eta) ).
     \end{align}
-    The pathwise telescoping bound \Cref{eq:telescoped-beta-bound} of \Cref{thm:total-inner-work-bound} gives
+    Letting $r_0=\max\{\norm{R(w_0)},\gamma\delta\}$, the pathwise telescoping bound \Cref{eq:telescoped-beta-bound} of \Cref{thm:total-inner-work-bound} gives
     \begin{subequations}\label{eq:s-l_k-N_k-upper-bounds}
         \begin{align}
-            \sum_{k=0}^{K_\delta} s l_k &\leq \frac{K_\delta \log D_{\sigma} }{ \log(1/\alpha) } + \log\frac{\max\{\norm{R(w_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2\log(1/\alpha)}  \\
+            \sum_{k=0}^{K_\delta} s l_k &\leq \frac{(\log\beta_0)_+ + K_\delta\log D_\sigma + \log\left(\frac{r_0^2}{\gamma^2\delta^2}\right)}{\log(1/\alpha)} \\
             \sum_{k=0}^{K_\delta}N_k &\leq \mathcal{T}_\delta(K_\delta) + \sum_{k=0}^{ K_\delta} \left(N_k- s l_k - \frac{s}{1-\alpha^s} \right) .
         \end{align}
     \end{subequations}
@@ -905,7 +934,7 @@ We leave this direction for future work.
 \end{proof}
 \begin{remark}
     Compared with \Cref{thm:total-inner-work-bound}, the per-iteration constant $\frac{s}{1-\alpha^s}$ improves to $s$, because there is no random tail to sum.
-    \Cref{rem:inner-work-sharpness} in \Cref{sec:tightness-of-bounds} shows that the per-step bound \Cref{eq:deterministic-per-step} is attained, that the expectation bound of \Cref{thm:stopping-time-concentration} can be approached arbitrarily closely, and that, for $\sigma\leq\sigma_1$, the constant $D_\sigma$ in the total bounds is sharp up to the factor $(1+\sigma)^2$.
+    \Cref{rem:inner-work-sharpness} in \Cref{sec:tightness-of-bounds} shows that the per-step bound \Cref{eq:deterministic-per-step} is attained, that a randomized example with mean $\frac{s}{1-\alpha^s}$ approaches the expectation bound of \Cref{thm:stopping-time-concentration} arbitrarily closely, and that, for $\sigma\leq\sigma_1$, the constant $D_\sigma$ in the total bounds is sharp up to the factor $(1+\sigma)^2$.
 \end{remark}
 
 The same inner-work analysis also allows relaxation of the outer update.
@@ -967,25 +996,6 @@ The relative test holds with equality, while $w^+=(1-\theta(1+\sigma))w$.
 For nonzero $w$, equality $\theta(1+\sigma)=2$ produces a two-cycle, and larger values give divergence.
 With exact solves, $\sigma=0$ and the decrease coefficient reduces to the well-known $\theta(2-\theta)$.
 
-One might wonder if \Cref{assumption:inner-work-contraction} is strong enough to ensure that every inner loop terminates when the terminal test of \Cref{alg:stopping-time-algorithm} is removed, i.e., when only the relative error test is used.
-We show with a simple example that this is not the case.
-This phenomenon has already been noted in~\citet{EcksteinRelativeError2018}.
-\begin{example}[An Infinite Inner Loop]
-\label{ex:infinite-inner-loop}
-Suppose $\Hcal=\Dcal=\R$, $\Ccal=1$, $\gamma=1$, and $\Acal=I$.
-This is equivalent to minimizing $f(x)=\frac{1}{2}x^2$.
-A valid graph pair has $z=u=y$ and error $e=z+y-w=2u-w$.
-At the exact outer fixed point $w=0$, take $u^l=z^l=\alpha^{l/2}$ for $0<\alpha<1$, so $u^0 = 1$ (superscripts denote inner iterations, as throughout). 
-Then $|e^l|^2=4\alpha^l=\alpha^l|e^0|^2$, but
-\begin{align}
-    |e^l|=2|u^l|>\sigma|u^l-w| \qquad(0<\sigma<1) 
-\end{align}
-at every finite index.
-Consequently a purely relative inner loop never terminates, even under deterministic geometric contraction.
-The terminal condition $|z^l|=\alpha^{l/2}\leq\delta$ does terminate for every $\delta>0$.
-This shows why merely declaring the outer point to be a fixed point, or invoking convergence of $e^l$ to zero, does not justify finite inner termination.
-\end{example}
-
 \subsection{Selection of Parameters}
 We now use \Cref{thm:total-inner-work-bound} to choose the stride $s$, given the costs of an inner iteration and of a check.
 The choice of $\sigma$ depends on the inner solver and is examined for specific methods in \Cref{prop:optimal-sigma-gradient-descent-inside-ppm,prop:optimal-sigma-accelerated-gradient-inside-ppm}.
@@ -1001,7 +1011,7 @@ The choice of $\sigma$ depends on the inner solver and is examined for specific 
         N' &:= \frac{1}{\log(1/\alpha)}\left(K_{\mathrm{up}} \log D_{\sigma}  +  (\log\beta_0)_+  + \log\frac{\max\left\{ \norm{R(w_{0})}^2,\gamma^2\delta^2 \right\}}{\gamma^2\delta^2}\right),
     \end{align}
     and $D$, $\beta_0$ are as in \Cref{thm:total-inner-work-bound}.
-    The choice of stride $s\in\mathbb{N}$ that minimizes this upper bound is one of $\lfloor s^\star\rfloor$ or $\lceil s^\star\rceil$, where
+    For $c_{\mathrm{in}},c_{\mathrm{test}}>0$, the choice of $s$ to minimize the upper bound is one of $\max\{1,\lfloor s^\star\rfloor\}$ and $\lceil s^\star\rceil$, where
     \begin{equation}
         s^\star := \sqrt{\frac{c_{\mathrm{test}}\left(N' + \frac{K_{\mathrm{up}}+1}{\log(1/\alpha)}\right)}{c_{\mathrm{in}}(K_{\mathrm{up}}+1)}}.
     \end{equation}
@@ -1017,8 +1027,7 @@ The choice of $\sigma$ depends on the inner solver and is examined for specific 
     \end{align}
     where $M'$ suppresses the terms not involving the stride $s$.
     Writing $M_1 := c_{\mathrm{in}}(K_{\mathrm{up}}+1)$ and $M_2 := c_{\mathrm{test}}\left(N' + \frac{K_{\mathrm{up}}+1}{\log(1/\alpha)}\right)$, the right-hand side is $M' + M_1 s + M_2 s^{-1}$ with $M', M_1, M_2 \geq 0$.
-    As a function of $s$, it is convex on $(0, \infty)$ and minimized at $s^\star = \sqrt{M_2/M_1}$.
-    Since it is decreasing on $(0, s^\star]$ and increasing on $[s^\star, \infty)$, its minimizer over the positive integers is one of $\lfloor s^\star\rfloor$ or $\lceil s^\star\rceil$.
+    Noting that the function $M' + M_1 s + M_2 s^{-1}$ is convex on $(0,\infty)$, we see that it is decreasing for $s < s^\star$ and increasing for $s>s^\star$, thus completing the proof.
 \end{proof}
 \begin{remark}\label{rem:b-star-remark}
     The only relaxation in this bound beyond \Cref{thm:total-inner-work-bound} is the use of the inequality $\frac{s}{1-\alpha^s}\leq s + \frac{1}{\log(1/\alpha)}$, which costs at most $\frac{s}{2}$ inner iterations per outer iteration.
@@ -1041,7 +1050,7 @@ The optimal choice of fixed stepsize is $\gamma_{\mathrm{GD}} = \frac{2}{(L + \f
 \begin{proposition}\label{prop:optimal-sigma-gradient-descent-inside-ppm}
     Consider the case where $\Ccal = I$ and $\Acal = \nabla f$ where $f$ is convex and $L$-smooth.
     At outer iteration $k$, suppose the inner procedure is gradient descent with stepsize $\gamma_{\mathrm{GD}} = \frac{2\gamma}{\gamma L + 2}$ on the proximal subproblem $\argmin_{x}\varphi_k(x)$, where $\varphi_k(x) := f(x) + \frac{1}{2\gamma}\norm{x - w_k}^2$, warm-started at the previously accepted $u$, and uses the graph pair $(u^l, z^l) = (x^l, \nabla f(x^l))$.
-    Then, the following hold:
+    For $L>0$, the following statements hold.
     \begin{enumerate}
         \item The deterministic guarantee of \Cref{thm:deterministic-inner-work}, and hence \Cref{assumption:inner-work-contraction}, holds with
         \begin{align}
@@ -1063,8 +1072,8 @@ The optimal choice of fixed stepsize is $\gamma_{\mathrm{GD}} = \frac{2}{(L + \f
             \sigma^\star <  \frac{1}{3/2 + s\log(1/\alpha) + 2\log(1+\gamma L)}.
         \end{align}
     \end{enumerate}
-    The other $\sigma$-dependent term in the bounds, $\frac{ (\log\beta_0)_+ }{\log(1/\alpha)}$, does not grow as $\delta\to0$.
-    Consequently, $\sigma^\star$ minimizes the upper bound to leading order in $\delta^{-2}$.
+    The remaining terms are $O(\log(1/\delta))$ as $\delta\downarrow0$, including when $R(w_0)=0$.
+    When $\dist(w_0,\zer\Bcal)>0$, $\sigma^\star$ uniquely minimizes the coefficient of $\delta^{-2}$.
 \end{proposition}
 \begin{proof}
     Here $\Bcal = \nabla f$, $y = u$, and $J = (I+\gamma\nabla f)^{-1}$ maps $w_k$ to the minimizer $x_k^\star$ of $\varphi_k$.
@@ -1086,6 +1095,7 @@ The optimal choice of fixed stepsize is $\gamma_{\mathrm{GD}} = \frac{2}{(L + \f
         \frac{S\Delta}{\log(1/\alpha)}(\chi +  \log D_{\sigma} (\sigma)) + \frac{s}{1-\alpha^s} + \frac{1}{\log(1/\alpha)}\left( (\log\beta_0)_+  + \log\frac{\max\{\norm{R(w_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}\right).
     \end{align}
     The bound of \Cref{thm:deterministic-inner-work} has the same $\delta^{-2}$ term with $\chi = s\log(1/\alpha)$, and its remaining terms also do not grow with $\delta^{-1}$ faster than $\log(1/\delta)$.
+    More precisely, the denominator in $\beta_0$ contains $\max\{\norm{R(w_0)}^2,\gamma^2\delta^2\}$, so the cold-start logarithm stays bounded if $R(w_0)\neq 0$ and grows at most as $O(\delta^{-2})$ otherwise.
     This identifies the $\delta^{-2}$ coefficient as claimed.
     Here $\alpha$, $C_0$, and hence $\chi$ do not depend on $\sigma$.
 
@@ -1151,7 +1161,7 @@ The optimal choice of fixed stepsize is $\gamma_{\mathrm{GD}} = \frac{2}{(L + \f
         \end{align}
     \end{enumerate}
     For fixed initialization and algorithm parameters, the remaining terms grow at most as $\log(1/\delta)$ as $\delta\downarrow0$.
-    Consequently, $\sigma^\star$ minimizes the upper bound to leading order in $\delta^{-2}$.
+    When $\dist(w_0,\zer\Bcal)>0$, $\sigma^\star$ uniquely minimizes the coefficient of $\delta^{-2}$.
 \end{proposition}
 The proof is given in \Cref{sec:accelerated-inner-proof}, as it is extremely similar to the proof of \Cref{prop:optimal-sigma-gradient-descent-inside-ppm}.
 
@@ -1191,7 +1201,7 @@ We also remark that this is not the same formulation as that of \citet{EcksteinB
 However, the splitting operator is difficult to define and understand.
 This formulation shows that Douglas--Rachford splitting can be viewed as the projection of PPM done in a product space.
 In \Cref{sec:drs-proof} we show that \Cref{alg:inexact-drs} is an instance of \Cref{alg:stopping-time-algorithm} with $\Acal$ and $C$ as in \Cref{eq:drs-operators}.
-Alternatively, \Cref{prop:davis-yin}, whose proof is in \Cref{sec:davis-yin-proof}, with $\Acal_3 = 0$ proves that \Cref{alg:inexact-drs} is an instance of \Cref{alg:stopping-time-algorithm}.
+Alternatively, one may take $A_3 = 0$ in \Cref{prop:davis-yin} (defining $1/0 = +\infty$), since it is known that \gls{DYS} generalizes \gls{DRS}.
 \begin{algorithm}
 \caption{The method introduced in~\citet{EcksteinRelativeError2018} (adapted from~\citep[Algorithm 2]{alves2025generalframeworkinexactsplitting}) as an instance of \Cref{alg:stopping-time-algorithm}.}\label{alg:inexact-drs}
 \begin{algorithmic}[1]
@@ -1224,8 +1234,7 @@ We consider the linearly constrained composite optimization problem
     \end{array}
 \end{equation}
 where $x\in\R^n$ and $z\in\R^m$ are the optimization variables, $E\in\R^{m\times n}$, and $f$ and $g$ are closed, proper, and convex functions.
-We assume that the problem \Cref{eq:admm-problem} has a solution.
-That is, there exists a tuple $(x,z,a,b)$ satisfying the KKT conditions:
+We assume that \Cref{eq:admm-problem} admits a \gls{KKT} point: there exists $x$, $z$, $a$, and $b$ satisfying
 \begin{align}
     Ex=z,\qquad a+ E^\top b=0,\qquad a\in\partial f(x),\quad b\in\partial g(z).
     \label{eq:admm-kkt}
@@ -1364,7 +1373,7 @@ When $E_k=0$ (which is guaranteed when $\sigma=0$), the method reduces to proxim
 % With inexact solves and $\rho>0$, the auxiliary state $t_{k+1}$ generally differs from $x_k$.
 Setting $\rho = 0$ and $E=I$ yields the inexact ADMM algorithm of \citet{EcksteinRelativeError2018}.
 \begin{proposition}\label{prop:admm}
-    Suppose $f$ and $g$ are closed, convex, and proper functions, and that the composite optimization problem \Cref{eq:admm-problem} has a solution.
+    Suppose $f$ and $g$ are closed, convex, and proper functions, and \gls{KKT} point $(x,z,a,b)$ exists.
     Let $c>0$ and $\rho\geq 0$ be the penalty and proximal parameters, respectively.
     If $\rho=0$, additionally assume that $E$ has full column rank.
     Then the following hold:
@@ -1681,7 +1690,7 @@ Combining \Cref{thm:deterministic-inner-work,prop:relaxed-inexact-ppm} gives the
 \begin{align}
     \mathcal W(\rho,\tau)
     :=\frac{d_H^2(\rho,\tau)}{c_{\sigma,\theta}\delta^2}
-    \left(s+\frac{\log\bigl((1+\sigma)^2C_0G_{\sigma,\theta}^2/\sigma^2\bigr)}
+    \left(s+\frac{\log\left((1+\sigma)^2C_0G_{\sigma,\theta}^2/\sigma^2\right)}
                      {\log(1/\alpha)}\right),
     \label{eq:osqp-parameter-work-objective}
 \end{align}
@@ -1723,10 +1732,14 @@ We define
     \end{bmatrix}, \qquad \gamma = 1.
     \label{eq:davis-yin-operators}
 \end{align}
-If $\Acal_3 = 0$, one may take $\theta = 1$ (formally $L_3 = 0$), and the operators \Cref{eq:davis-yin-operators} reduce to the Douglas--Rachford operators above.
-Unlike in the Douglas--Rachford case, $\Acal$ is \emph{not} monotone in general: its linear part is not skew-adjoint when $\theta \neq 1$ or $\Acal_3 \neq 0$ (for instance, with $\Acal_1 = \Acal_2 = 0$ and $\Acal_3 = L_3 I$ on $\R$, the symmetric part of $\Acal$ has zero diagonal and nonzero off-diagonal entries, so it is indefinite).
-Hence \Cref{assumption:well-defined-resolvents} does not hold.
-However, the operator $\Bcal$ of \Cref{def:b-definition} is still maximal monotone (\Cref{prop:davis-yin}), so we may use the weaker \Cref{assumption:well-defined-b-operator}, and the results in \Cref{sec:outer-convergence-guarantees,sec:inner-work-guarantees} still hold.
+Setting $\Acal_3=0$ and $\theta=1$ in \Cref{eq:davis-yin-operators} recovers the \gls{DRS} operators for every $\tau>0$, as verified in \Cref{sec:drs-proof}.
+The lifted operator $\Acal$ can fail to be monotone even when the inclusion \Cref{eq:Davis--Yin-inclusion} has a solution.
+A simple example is taking $\Acal_1=\Acal_2 = 0$, $\Acal_3 = I$, $\tau = L_3 = 1$, and $\theta = \frac{1}{2}$.
+Then, $\Acal$ as above is not monotone since $\Acal + \Acal^\top\nsucceq0$, but the inclusion problem \Cref{eq:Davis--Yin-inclusion} admits a (unique) solution.
+Thus, \Cref{assumption:well-defined-resolvents} can fail.
+Surprisingly, however, by \Cref{prop:davis-yin}, $\Bcal$ is maximal monotone and $\Ccal^*$ is surjective.
+If \Cref{eq:Davis--Yin-inclusion} has a solution, then $\Bcal$ also has a zero, so \Cref{assumption:well-defined-b-operator} holds.
+Therefore, the results of \Cref{sec:outer-convergence-guarantees,sec:inner-work-guarantees} still hold as well.
 Substituting this into \Cref{alg:stopping-time-algorithm} yields \Cref{alg:inexact-davis-yin}. 
 We formalize this in \Cref{prop:davis-yin}.
 
@@ -1759,13 +1772,14 @@ When the $\Acal_1$-step is exact, $\tau u_k = w_k - x_k$, and lines 4 and 8 beco
     The following hold:
     \begin{enumerate}
         \item $\Ccal^*$ is surjective, and $0\in\Acal(x_1,x_2,v)$ if and only if $x_1 = x_2 =: x$, $v - x\in\tau\Acal_1 x$, and $x - v - \tau\Acal_3 x\in\tau\Acal_2 x$.
-        In particular, $\zer\Acal\neq\varnothing$ if and only if \Cref{eq:Davis--Yin-inclusion} has a solution.
-        \item $(\Ccal^*(x_1,x_2,v),\zeta)\in\gra\Bcal$ if and only if there is $u\in\Acal_1 x_1$ with
+        In particular, $\zer\Bcal=\Ccal^*(\zer\Acal)$, and these zero sets are nonempty exactly when \Cref{eq:Davis--Yin-inclusion} has a solution.
+        \item For a given $(x_1,x_2,v)$, the inclusion $\Ccal\zeta\in\Acal (x_1,x_2,v)$ holds if and only if there exists $u\in\Acal_1 x_1$ with
         \begin{align}
             x_2 = J_{\tau\Acal_2}(x_1 - \tau u - \tau\Acal_3 x_1), \qquad v = \tau u - \theta x_1 + (1+\theta)x_2, \qquad \zeta = \theta(x_1 - x_2).
             \label{eq:davis-yin-graph-pair}
         \end{align}
-        In that case, $\Ccal^*(x_1,x_2,v) = (1-\theta)x_1 + \theta x_2 + \tau u$, and $\zeta + \Ccal^*(x_1,x_2,v) - w = x_1 + \tau u - w$ for every $w$.
+        Thus $(p,\zeta)\in\gra\Bcal$ exactly when some $(x_1,x_2,v)=(x_1,x_2,v)$ with $\Ccal^*(x_1,x_2,v)=p$ and some $u\in\Acal_1 x_1$ satisfy \Cref{eq:davis-yin-graph-pair}.
+        In this case, $\Ccal^*(x_1,x_2,v) = (1-\theta)x_1 + \theta x_2 + \tau u$, and $\zeta + \Ccal^*(x_1,x_2,v) - w = x_1 + \tau u - w$ for every $w$.
         Consequently, \Cref{alg:inexact-davis-yin} is \Cref{alg:stopping-time-algorithm} applied to the operators \Cref{eq:davis-yin-operators} with $(x_k, y_k, u_k)$ in the roles of $(x_1, x_2, u)$: lines 5, 7, and 8 are its terminal test, relative error test, and update, and the warm start of \Cref{lem:warm-start-bounds} is the warm start of the $\Acal_1$-solver at $(x_{k-1}, u_{k-1})$.
         \item $\Bcal$ is maximal monotone, and $J = (I+\Bcal)^{-1}$ is the relaxed Davis--Yin map
         \begin{align}
@@ -1888,7 +1902,7 @@ The following two constructions establish their respective dependence on $\delta
         =s\left\lceil\frac{\log(1/\delta^2)}{s\log(1/\alpha)}\right\rceil.
         \label{eq:necessary-logarithm}
     \end{align}
-    The right-hand side of \Cref{eq:total-inner-work-bound} in \Cref{thm:total-inner-work-bound} exceeds this work by an additive term not dependent on $\delta$.
+    The gap between the upper bound \Cref{eq:total-inner-work-bound} and this work is bounded uniformly over $\delta\in(0,1)$.
 \end{proposition}
 \begin{proof}
     Let $\Hcal=\Dcal=\R$, $\Ccal=I$, $\gamma=1$, and $\Acal=\Bcal=\nabla f$, where
@@ -1935,7 +1949,8 @@ The following two constructions establish their respective dependence on $\delta
         \frac{2s}{1-\alpha^s}+\frac{ \log D_{\sigma} }{\log(1/\alpha)}
         +\frac{\log(\delta^{-2})}{\log(1/\alpha)}.
     \end{align}
-    Noting that the ceiling in \Cref{eq:necessary-logarithm} adds fewer than $s$ iterations to the last term completes the proof.
+    The rounding error in \Cref{eq:necessary-logarithm} lies in $[0,s)$.
+    Thus, the gap is at most $\frac{2s}{1-\alpha^s}+\frac{\log D_\sigma}{\log(1/\alpha)}$ for every $\delta\in(0,1)$.
 \end{proof}
 
 \begin{remark}[Any prescribed positive number of outer updates]\label{rem:prescribed-outer-count}
@@ -2169,7 +2184,7 @@ The following two constructions establish their respective dependence on $\delta
         t_l &:= \sqrt{C_0}\,\alpha^{l/2}t_0 \quad(l \geq 1), \\
         t_0 &:= \frac{1}{r}\norm{\gamma z^0 + y^0 - w_k},
     \end{align}
-    that is, $y^l$ moves along the segment from $J(w_k)$ toward $w_k$ while the operator value stays exact.
+    that is, $y^l$ lies on the ray from $J(w_k)$ through $w_k$ while the operator value stays exact.
     Then $y^l>0$, so $(y^l,z^l)\in\gra\Bcal$, and the residual is $e^l = t_l R(w_k)$.
     Thus, $\norm{e^l}^2 = C_0\alpha^l\norm{e^0}^2$ for $l \geq 1$.
     The relative error test $\norm{e^l}\leq\sigma\norm{y^l - w_k} = \sigma|1-t_l|r$ holds if and only if $t_l\leq\frac{\sigma}{1+\sigma}$; i.e., if and only if $\norm{e^l}\leq\frac{\sigma}{1+\sigma}\norm{R(w_k)}$; and the terminal test fails because $\norm{z^l} = r>\delta$.
@@ -2179,8 +2194,12 @@ The following two constructions establish their respective dependence on $\delta
         \tilde\beta_k\leq\frac{(1+2\sigma)^2C_0}{\sigma^2}\,\frac{\norm{R(w_{k-1})}^2}{\norm{R(w_k)}^2} = \frac{D}{(1+\sigma)^2}\,\frac{\norm{R(w_{k-1})}^2}{\norm{R(w_k)}^2}\qquad(\sigma\leq\sigma_1),
     \end{align}
     with equality in the inequality when $t_{\mathrm{exit}} = \frac{\sigma}{1+\sigma}$, which is approached for $s = 1$ as $\alpha\to1$.
-    A randomized variant of the same instance, in which the residual decreases deterministically to just above the threshold $\frac{\sigma}{1+\sigma}\norm{R(w_k)}$ and then, at each inner iteration, is either solved exactly with probability $1-\alpha$ or left unchanged, makes Markov's inequality in the proof of \Cref{thm:stopping-time-concentration} tight at every check.
-    It shows that the bound on $\Expect_k[N_k]$ there, and with it the per-iteration constant $\frac{s}{1-\alpha^s}$ of \Cref{thm:total-inner-work-bound}, can be approached arbitrarily closely.
+    For a randomized variant, start at $(y^0,z^0)=(J(w_k)+t_0 r,r)$ with $t_0=\frac{(1+\varepsilon)\sigma}{1+\sigma}$ and $\varepsilon>0$.
+    At each inner iteration, independently return the exact pair with probability $1-\alpha$ and keep the current pair otherwise.
+    The residual stays at $t_0r$ until the first success and then vanishes, so the contraction holds with equality for $C_0=1$.
+    Thus $\beta_k=(1+\varepsilon)^2$ and $\prob_k(N_k>sl)=\alpha^{sl}$ for every $l\geq0$.
+    The Markov bound $\beta_k\alpha^{sl}$ approaches this probability as $\varepsilon\downarrow0$.
+    The mean is exactly $\frac{s}{1-\alpha^s}$, so the gap in the expectation bound is $\frac{2\log(1+\varepsilon)}{\log(1/\alpha)}$ and can be arbitrarily small.
 \end{remark}
 
 \section{Proof of the Relaxed Inexact PPM Proposition}\label{sec:relaxed-inexact-ppm-proof}
@@ -2277,8 +2296,11 @@ The following two constructions establish their respective dependence on $\delta
         x_2=J_{\tau\Acal_2}(2x_1-w),\qquad
         v=w-2x_1+2x_2.
     \end{align}
-    Substituting gives $\Ccal w\in(\Ccal\Ccal^*+\Acal)(x_1,x_2,v)$, so \Cref{assumption:well-defined-resolvents} holds.
+    Substitution gives $\Ccal w\in(\Ccal\Ccal^*+\Acal)(x_1,x_2,v)$ for every $w$.
+    Also $\Ccal^*$ is onto and $\Acal$ is maximal monotone as the sum of $\operatorname{diag}(\tau\Acal_1,\tau\Acal_2,0)$ and a bounded skew-adjoint map.
     The zero conditions give $x_1=x_2=:x$, $v-x\in\tau\Acal_1x$, and $x-v\in\tau\Acal_2x$, which imply $0\in\Acal_1x+\Acal_2x$.
+    Conversely, given $a\in\Acal_1x$ with $-a\in\Acal_2x$, the triple $(x,x,x+\tau a)$ is a zero.
+    Hence \Cref{assumption:well-defined-resolvents} holds exactly when \Cref{eq:Douglas-Rachford-inclusion} has a solution.
 
     For the graph points computed in lines 3--4 of \Cref{alg:inexact-drs}, define
     \begin{align}
@@ -2311,15 +2333,15 @@ The following two constructions establish their respective dependence on $\delta
             E & -I & 0
         \end{bmatrix}.
     \end{align}
-    The first term is the subdifferential of the convex function $(x,z,w)\mapsto f(x) + g(z)$ and the second term is skew-symmetric and therefore maximal monotone.
+    The first term is the subdifferential of the convex function $(x,z,v)\mapsto \frac{1}{c}(f(x)+g(z))$ and the second term is skew-symmetric and therefore maximal monotone.
     By \citet[Corollary 25.5]{bauschkeConvexAnalysisMonotone2017}, $\Acal_E$ is maximal monotone.
     Its zeros satisfy
     \begin{align}
         Ex=z,\qquad a+ E^\top b=0,\qquad v=z-\frac{b}{c},
         \qquad a\in\partial f(x),\quad b\in\partial g(z).
     \end{align}
-    Conversely, any KKT point $(x,z,a,b)$ gives a zero by taking $v=z-\frac{1}{c}b$.
-    Thus, $\zer\Acal_E\neq\varnothing$ if and only if the composite optimization problem \Cref{eq:admm-problem} has a solution.
+    Conversely, any \gls{KKT} point $(x,z,a,b)$ gives a zero by taking $v=z-\frac{1}{c}b$.
+    Thus $\zer\Acal_E\neq\varnothing$ if and only if \Cref{eq:admm-kkt} has a solution, as assumed.
 
     It is clear from inspection that $C_{E,\rho}$ has full column rank.
     Moreover,
@@ -2496,6 +2518,7 @@ The following two constructions establish their respective dependence on $\delta
             Adding the first two inclusions and using the fact that $\theta>0$ gives $-\tau\Acal_3 x\in\tau\Acal_1 x + \tau\Acal_2 x$, which is precisely the desired inclusion.
             Conversely, if $x$ solves \Cref{eq:Davis--Yin-inclusion}, there exists $a_1\in\Acal_1 x$ with $-a_1 - \Acal_3 x\in\Acal_2 x$.
             Setting $v = x + \tau a_1$ then solves the inclusion problem.
+            Taking $z=0$ in \Cref{def:b-definition} gives $\zer\Bcal=\Ccal^*(\zer\Acal)$.
         \item Expanding $\Ccal\zeta\in\Acal(x_1,x_2,v)$ row by row,
             \begin{align}
                 \zeta - x_2 + v&\in\tau\Acal_1 x_1, \\
@@ -2505,12 +2528,17 @@ The following two constructions establish their respective dependence on $\delta
             Set $\tau u := \zeta - x_2 + v$, so that $u\in\Acal_1 x_1$ and, by the third row, $v = \tau u - \zeta + x_2 = \tau u - \theta x_1 + (1+\theta)x_2$.
             Substituting into the second row gives $x_1 - \tau u - \tau\Acal_3 x_1 - x_2\in\tau\Acal_2 x_2$.
             That is, $x_2 = J_{\tau\Acal_2}(x_1 - \tau u - \tau\Acal_3 x_1)$.
-            Substituting \Cref{eq:davis-yin-graph-pair} into the three rows shows the converse statement.
-            Then $\Ccal^*(x_1,x_2,v) = x_1 - x_2 + v = (1-\theta)x_1 + \theta x_2 + \tau u$, and adding $\zeta = \theta(x_1 - x_2)$ gives $\zeta + \Ccal^*(x_1,x_2,v) = x_1 + \tau u$.
+            Conversely, \Cref{eq:davis-yin-graph-pair} satisfies all three rows for this $(x_1,x_2,v)$.
+            The existential statement for $(p,\zeta)$ follows from \Cref{def:b-definition}.
+            Thus, 
+            \begin{align}
+                \Ccal^*(x_1,x_2,v) = x_1 - x_2 + v = (1-\theta)x_1 + \theta x_2 + \tau u,
+            \end{align} and adding $\zeta = \theta(x_1 - x_2)$ gives $\zeta + \Ccal^*(x_1,x_2,v) = x_1 + \tau u$.
             With $\gamma = 1$ and $(x_1,x_2,u) = (x_k,y_k,u_k)$, the terminal test $\norm{\zeta}\leq\delta$ of \Cref{alg:stopping-time-algorithm} is line 5, its relative error test is line 7, and its update $w_{k+1} = w_k - \zeta$ is line 8.
             Line 4 computes the remaining components of the graph pair from $(x_k,u_k)$, so improving $(x_k,u_k)$ and recomputing $y_k$ is the improvement step of \Cref{alg:stopping-time-algorithm}, and the residual $x_k + \tau u_k - w_k$ depends only on the output of the $\Acal_1$-solver.
             Since \Cref{eq:davis-yin-graph-pair} is a function of $(x_1,u)$, starting the $\Acal_1$-solver at the previously accepted $(x_{k-1},u_{k-1})$ reproduces the previously accepted graph pair.
-        \item Let $(\Ccal^*(x_1,x_2,v),\zeta)$ and $(\Ccal^*(x_1',x_2',v'),\zeta')$ be two graph pairs, with $u,u'$ as in item 2, and let $a_2 := \frac{1}{\tau}(x_1 - \tau u - \tau\Acal_3 x_1 - x_2)\in\Acal_2 x_2$, and similarly $a_2'$.
+        \item Take two points of $\gra\Bcal$ with values $\zeta,\zeta'$ and choose lifts $(x_1,x_2,v)$, $(x_1',x_2',v')$ and values $u,u'$ as in item 2.
+            Let $a_2 := \frac{1}{\tau}(x_1 - \tau u - \tau\Acal_3 x_1 - x_2)\in\Acal_2 x_2$, and similarly $a_2'$.
             Write $d_i$ for the differences of the components, $\bar d := d_1 - d_2$, and $\Delta u$, $\Delta a_2$, $\Delta\Acal_3 := \Acal_3 x_1 - \Acal_3 x_1'$ for the differences of the operator values.
             From \Cref{eq:davis-yin-graph-pair}, $d_3 = \tau\Delta u - \theta \bar d + d_2$ and $\zeta - \zeta' = \theta \bar d$, so
             \begin{align}

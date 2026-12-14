@@ -1,0 +1,185 @@
+\documentclass[11pt]{article}
+
+\usepackage{graphicx} % Required for inserting images
+\usepackage{xcolor}
+\usepackage[normalem]{ulem}
+\newcommand{\TODO}[1]{{\color{purple}\textbf{TODO:} #1}}
+
+\usepackage{amssymb, amsfonts, amsmath, amsthm, mathtools}
+\usepackage[margin=1in, footskip=1cm, headheight = 1.5cm]{geometry}
+\makeatletter\def\blx@noerroretextools{}\makeatother % autonum loads etextools; demote biblatex's error to a warning
+\usepackage[style=ext-authoryear-comp, sorting=none, sortcites=true, maxcitenames=2, uniquename=false,
+            uniquelist=false, natbib=true, backend=biber]{biblatex}
+\DeclareOuterCiteDelims{parencite}{\bibopenbracket}{\bibclosebracket}
+\DeclareInnerCiteDelims{textcite}{\bibopenbracket}{\bibclosebracket}
+\addbibresource{bibliography.bib}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{glossaries}
+\usepackage[hypertexnames=false]{hyperref}
+\usepackage{microtype,booktabs,enumitem,array,longtable}
+% Floats: keep figures on text pages near their paragraphs, build float pages
+% only when they are nearly full, and never let a figure drift past its section.
+\usepackage[section]{placeins}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=cyan,
+    pdftitle={Expected Inner Work of Inexact Proximal Point Methods},
+    pdfpagemode=UseOutlines,
+    }
+\usepackage[nameinlink,capitalize]{cleveref}
+\usepackage{autonum}
+
+\makeatletter
+\AtBeginDocument{\autonum@generatePatchedReferenceCSL{Cref}}
+\makeatother
+% --- autonum + subequations: number the whole block when the block's own label is referenced ---
+\makeatletter
+\newif\ifautonum@forceNumbers
+\newif\ifautonum@subeq@rollback
+\let\autonum@possiblyHideNumberOrig\autonum@possiblyHideNumber
+\def\autonum@possiblyHideNumber{\ifautonum@forceNumbers\else\autonum@possiblyHideNumberOrig\fi}
+\AtBeginDocument{%
+  \CsLetCsLtxMacro{autonum@subequationsOld}{subequations}%
+  \CsLetCsLtxMacro{autonum@endsubequationsOld}{endsubequations}%
+  \renewenvironment{subequations}{\autonum@subequationsOld}{%
+    \ifautonum@forceNumbers\else\ifnum\value{equation}=0 \autonum@subeq@rollbacktrue\fi\fi % nothing inside got a number
+    \autonum@endsubequationsOld
+    \ifautonum@subeq@rollback\addtocounter{equation}{-1}\fi % give the parent number back
+  }%
+  % A \label issued at the subequations level (right after \begin{subequations}) whose key is
+  % referenced switches on numbering for every line of the block.
+  \LetLtxMacro\autonum@subeq@origLabel\label
+  \def\label{\@ifnextchar[\autonum@subeq@label@opt\autonum@subeq@label@noopt}%
+}
+\def\autonum@subeq@label@noopt#1{\autonum@subeq@check{#1}\autonum@subeq@origLabel{#1}}
+\def\autonum@subeq@label@opt[#1]#2{\autonum@subeq@check{#2}\autonum@subeq@origLabel[#1]{#2}}
+\def\autonum@subeq@check#1{\ifdefstring{\@currenvir}{subequations}{\ifcsedef{autonum@#1Referenced}{\autonum@forceNumberstrue}{}}{}}
+\makeatother
+\input{definitions.tex}
+
+
+\title{PPM Draft}
+\author{Pranav Reddy}
+\date{\small \today \vspace{-5mm}}
+
+\begin{document}
+\maketitle
+\section{Analysis of a relatively inexact proximal point method}
+Let us consider the instructive example of applying a relatively inexact \gls{PPM} $L$-smooth convex function $f$.
+It is known that for any stepsize $\gamma > 0$, the iterates produced by $x_{k+1} = \prox_{\gamma f}(x_k)$ obey
+\begin{align}
+    f(x_{k}) - f(x^\star) \leq \frac{\norm{x_0-x^\star}^2}{2\gamma k}.
+\end{align}
+From this result, one would think that the best option is to simply increase the stepsize, also known as the proximal parameter, to the largest possible value.
+While this would reduce the number of proximal oracle calls, this result obscures the complexity of the oracle call itself.
+In practice, the proximal oracle call requires an iterative subroutine to compute 
+\begin{align}
+    x_{k+1}\approx \argmin_y\left\{ \gamma f(y) + \frac{1}{2}\|y-x_{k}\|^2 \right\} \label{eq:proximal-update}
+\end{align}
+Note that the proximal subproblem objective is $(1 + \gamma L)$-Lipschitz and $1$-strongly convex, so vanilla gradient descent with the optimal constant stepsize $\eta = \frac{2}{1+(\gamma L + 1)}$ converges to the true minimizer at a rate proportional to $\left( \frac{\gamma L}{\gamma_L + 2} \right)^\ell$, where $\ell$ is the number of inner iterations \citep[Theorem~2.1.15]{nesterov2004introductory}.
+More precisely, after $\ell$ inner iterations, the approximation $x_{k+1}^\ell$ satisfies
+\begin{align}
+    \norm{x_{k+1}^\ell - \prox_{\gamma f}(x_k)}^2 \leq \left( \frac{\gamma L}{\gamma L + 2} \right)^\ell \norm{x_{k+1}^0 - \prox_{\gamma f}(x_k)}^2
+\end{align}
+The tradeoff in selecting the right choice of $\gamma$ becomes clear here: a larger $\gamma$ leads to more progress per proximal step, but requires a longer subroutine.
+On the other hand, a small $\gamma$ makes the inner iterative procedure easier, but leads to slower progress across outer iterations.
+This naturally raises the question of how to choose $\gamma$ such that the total number of subroutine steps, across all outer steps, is minimized.
+
+We will consider the following relatively inexact algorithm.
+\begin{algorithm}
+\caption{Relatively inexact \gls{PPM}}\label{alg:inexact-ppm}
+\begin{algorithmic}[1]
+\STATE \textbf{Initialize:} $x_0 \in \R^n$, inexactness $\sigma \in [0,1)$, outer stepsize $\gamma > 0$, inner stepsize $\eta$
+\FOR{$k = 0, 1, 2, \ldots$}
+    \FOR{$s$ iterations}
+        \STATE Update $w_{k}^{\ell+1} \leftarrow w_{k}^\ell - \eta\left( \gamma\nabla f(w_{k}^\ell) + w_{k}^\ell - x_k \right)$
+    \ENDFOR
+    \IF {$\norm{\nabla f(w_{k}^\ell)} \leq \delta$}
+        \STATE $x_{k+1} \leftarrow w_{k}^\ell$.
+        \RETURN $x_{k+1}$.
+    \ENDIF
+    \IF {$\norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k} \leq \sigma \norm{w_{k}^\ell - x_{k}}$}
+        \STATE Set $x_{k+1} \leftarrow x_k - \gamma \nabla f(w_{k}^\ell)$.
+    \ELSE
+        \STATE Go to line 3.
+    \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+Note that the inner loop of \Cref{alg:inexact-ppm} is equivalent to running gradient descent with stepsize $\eta$ on the proximal subproblem \Cref{eq:proximal-update}.
+We note the following relation between both sides of the relative error criterion.
+\begin{lemma}\label{lem:fixed-point-update-bound}
+    For an outer iteration passing the relative test,
+    \begin{align}
+        (1-\sigma)\norm{x-w} \leq &\norm{\gamma \nabla f(w)} \leq (1+\sigma)\norm{x-w} 
+    \end{align}
+\end{lemma}
+\begin{proof}
+    Define $e$ such that $\gamma z = e - (y - w)$.
+    The triangle inequality gives
+    \begin{align}
+        (1-\sigma)\norm{x-w} \leq \norm{x-w} - \norm{e} \leq \norm{\gamma \nabla f(w)} \leq \norm{x-w} + \norm{e} \leq (1+\sigma)\norm{x-w},
+    \end{align}
+\end{proof}
+\begin{lemma}\label{lem:one-step-decrease-inequality}
+    For an accepted pair with $x^+ = x - \gamma \nabla f(w)$ and any $x^\star\in\argmin f$, 
+    \begin{align}
+        \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) \leq \norm{x - x^\star}^2 - \norm{x - w}^2 + \norm{w + \gamma\nabla f(w) - x}^2.
+    \end{align}
+    Under the relative error rule, this yields
+    \begin{align}
+        \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) + \frac{1-\sigma}{1+\sigma}\norm{\gamma\nabla f(w)}^2 &\leq \norm{x - x^\star}^2.
+    \end{align}
+\end{lemma}
+\begin{proof}
+    Define $e = w + \gamma\nabla f(w) - x$, the first-order residual of the proximal subproblem.
+    The claim then follows immediately from expanding $x = w + \gamma\nabla f(w) - e$:
+    \begin{align}
+        \norm{x - x^\star}^2 &= \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\ip{x-\gamma \nabla f(w) - x^\star}{\gamma \nabla f(w)} + \norm{\gamma \nabla f(w)}^2 \\
+        &= \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\ip{w-e - x^\star}{\gamma \nabla f(w)} + \norm{\gamma \nabla f(w)}^2 \\
+        &= \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\ip{w - x^\star}{\gamma \nabla f(w)} - 2\ip{e}{\gamma \nabla f(w)} + \norm{\gamma \nabla f(w)}^2 \\
+        &\geq \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{e - \gamma \nabla f(w)}^2.
+    \end{align}
+    In the last inequality we used the monotonicity of $\nabla f$ and completed the square.
+    Rearranging shows that
+    \begin{align}
+        \norm{x - x^\star}^2 &\geq \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{e - \nabla f(w)}^2 \\
+        &= \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{w-x}^2.
+    \end{align}
+    Applying the relative error rule, $\norm{e} \leq \sigma\norm{x-w}$, yields
+    \begin{align}
+        \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) &\leq \norm{x - x^\star}^2 - \norm{e}^2 + \norm{w-x}^2 \\
+        &\leq \norm{x - x^\star}^2 - (1-\sigma^2)\norm{w-x}^2.
+    \end{align}
+    Rearranging and using \Cref{lem:fixed-point-update-bound} completes the proof.
+\end{proof}
+
+A simple telescoping identity yields the follow result on the convergence of function values and gradient norms.
+\begin{theorem}\label{thm:convergence-guarantee}
+    After $K$ accepted updates,
+    \begin{align}
+        \sum_{k=0}^{K-1}\left( 2\gamma \left( f(w_k) - f(x^\star)\right) + \frac{1-\sigma}{1+\sigma}\norm{\gamma\nabla f(w_k)}^2 \right) &\leq \dist{(x_0,\argmin f)}^2
+    \end{align}
+    As a result,
+    \begin{equation}
+        \min_{k=0,\dots,K-1}\left\{ f(w_k) - f(x^\star) \right\} \leq \frac{\dist{(x_0,\argmin f)}^2}{2\gamma K}.
+    \end{equation}
+    Moreover, \Cref{alg:inexact-ppm} returns a point with $\norm{\nabla f(w_{K_\delta})}\leq\delta$, and the number of accepted updates $K_\delta$ satisfies
+    \begin{align}
+        K_{\delta} \leq \left\lfloor \frac{(1+\sigma)\dist{(x_0,\argmin f)}^2}{\gamma^2\delta^2(1-\sigma)} \right\rfloor =: K_{\delta}^+.
+    \end{align}
+    If $K_\delta>0$, the inequality is strict without the floor.
+\end{theorem}
+
+
+\printbibliography
+\end{document}
