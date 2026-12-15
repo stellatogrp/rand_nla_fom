@@ -330,6 +330,20 @@ The next lemma is needed to show the convergence of \Cref{alg:main-algorithm}.
     \end{align}
     Note that since $w = y+\gamma z$ with $z \in \Bcal y$, we have $y = J(w)$ and $\gamma z = R(w)$.
     That is, \Cref{eq:component-bound-expansiveness} states $\norm{w_1-w_2}^2 \geq \norm{R(w_1)-R(w_2)}^2 + \norm{J(w_1)-J(w_2)}^2$ for all $w_1$ and $w_2$.
+
+    Let $e = \gamma z + y -w$, the graph residual.
+    Note that $w + e = \gamma z + y$.
+    Since $y = J(\gamma z + y) = J(w+e)$,
+    \begin{equation}
+        \gamma z = w + e - y = w + e - J(w+e) = (I-J)(w+e) = R(w+e).
+    \end{equation}
+    Thus, using the resolvent identities $y= J(\gamma z +y)$ and $\gamma z = R(\gamma z + y)$ \Cref{eq:resolvent-identity-y,eq:fixed-point-identity-z} and the component bound $\norm{w_1-w_2}^2 \geq \norm{\gamma z_1 - \gamma z_2}^2 + \norm{y_1 - y_2}^2$ in \Cref{eq:component-bound-expansiveness} with $w_1 = w+e$ and $w_2 = w$,
+    \begin{align}
+        \norm{e}^2 = \norm{(w+e)-w}^2 &\geq \norm{R(w+e)-R(w)}^2 + \norm{J(w+e)-J(w)}^2 \\
+        &= \norm{R(\gamma z + y)-R(w)}^2 + \norm{J(\gamma z + y)-J(w)}^2 \\
+        &= \norm{\gamma z-R(w)}^2 + \norm{y-J(w)}^2.
+    \end{align}
+    This completes the proof of \Cref{eq:component-bound-expansiveness}.
 \end{proof}
 
 When the iterates satisfy the relative error criterion, we can say even more about the residuals $\norm{R(w)}$ and $\norm{\gamma z}$.
@@ -344,18 +358,6 @@ When the iterates satisfy the relative error criterion, we can say even more abo
     Moreover, $\norm{R(w)} \leq \dist{(w,\zer \Bcal)}$.
 \end{lemma}
 \begin{proof}
-    Let $e = \gamma z + y -w$, the graph residual.
-    Note that $w + e = \gamma z + y$.
-    Since $y = J(\gamma z + y) = J(w+e)$,
-    \begin{equation}
-        \gamma z = w + e - y = w + e - J(w+e) = (I-J)(w+e) = R(w+e).
-    \end{equation}
-    Thus, using the resolvent identities $y= J(\gamma z +y)$ and $\gamma z = R(\gamma z + y)$ \Cref{eq:resolvent-identity-y,eq:fixed-point-identity-z} and the component bound $\norm{w_1-w_2}^2 \geq \norm{\gamma z_1 - \gamma z_2}^2 + \norm{y_1 - y_2}^2$ in \Cref{eq:component-bound-expansiveness} with $w_1 = w+e$ and $w_2 = w$,
-    \begin{align}
-        \norm{e}^2 = \norm{(w+e)-w}^2 &\geq \norm{R(w+e)-R(w)}^2 + \norm{J(w+e)-J(w)}^2 \\
-        &= \norm{R(\gamma z + y)-R(w)}^2 + \norm{J(\gamma z + y)-J(w)}^2 \\
-        &= \norm{\gamma z-R(w)}^2 + \norm{y-J(w)}^2.
-    \end{align}
 
     Now suppose the relative error test $\norm{e}\leq\sigma\norm{y-w}$ holds.
     By the reverse triangle inequality,
