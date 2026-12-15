@@ -306,9 +306,10 @@ We extract this critical feature into an assumption.
     Let $w_k$ be the point accepted at outer iteration $k$ (as in \Cref{alg:inexact-ppm}), so that $x_{k+1} = x_k - \gamma \nabla f(w_k)$.
     Then, we have the following bounds on the drift of the inner system:
     \begin{align}
-        \|w_{k} + \gamma\nabla f(w_{k}) - x_{k+1}\| &\leq \frac{1+\sigma}{1-\sigma}\norm{R(x_k)} \label{eq:warm-start-bound}\\
-        \norm{R(x_{k+1})} &\leq \frac{1}{1-\sigma}\norm{R(x_k)}. \label{eq:residual-drift-bound}
+        \|w_{k} + \gamma\nabla f(w_{k}) - x_{k+1}\| &\leq G_\sigma\norm{R(x_k)} \label{eq:warm-start-bound}\\
+        \norm{R(x_{k+1})} &\leq H_\sigma\norm{R(x_k)}, \label{eq:residual-drift-bound}
     \end{align}
+    where $G_\sigma = \frac{1+\sigma}{1-\sigma}$ and $H_\sigma = \frac{1}{1-\sigma}$.
 \end{lemma}
 \begin{proof}
     From the update rule of \Cref{alg:inexact-ppm}, we see that
@@ -340,7 +341,7 @@ We extract this critical feature into an assumption.
 \begin{proposition}\label{prop:deterministic-per-step}
     The number of inner steps at outer iteration $k$, denoted $N_k$, satisfies
     \begin{align}
-        N_k\leq s + \frac{ (\log\tilde{\beta}_k)_+ }{\log(1/\alpha)}
+        N_k\leq s + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}
     \end{align}
     where 
     \begin{align}
@@ -382,7 +383,7 @@ We extract this critical feature into an assumption.
     \begin{align}
         D_\sigma := \frac{(1+\sigma)^2C_0G_\sigma^2}{\sigma^2}. \label{eq:D-definition}
     \end{align}
-    and $G_\sigma$ is the right-hand constant of \Cref{lem:warm-start-bounds}.
+    and $G_\sigma$ is the same as in \Cref{lem:warm-start-bounds}.
 \end{lemma}
 \begin{proof}
     This follows from applying \Cref{lem:warm-start-bounds} to the definition of $\beta_k$ in \Cref{prop:deterministic-per-step}.
@@ -391,13 +392,38 @@ We extract this critical feature into an assumption.
 \begin{theorem}
     The total inner work satisfies
     \begin{align}
-        \sum_{k=0}^{K_\delta}N_k &\leq s\left\lceil\frac{ (\log\tilde{\beta}_0)_+ }{s\log(1/\alpha)}\right\rceil + K_\delta\left(s + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}. \label{eq:deterministic-total}
+        \sum_{k=0}^{K_\delta}N_k &\leq s\left\lceil\frac{ (\log{\beta}_0)_+ }{s\log(1/\alpha)}\right\rceil + K_\delta\left(s + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}. \label{eq:deterministic-total}
     \end{align}
 \end{theorem}
 \begin{proof}
+
+    Let $r_k := \max\{\norm{R(x_k)},\gamma\delta\}$ and
+    \begin{align}
+        T_k := s + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}.
+    \end{align}
+    By \Cref{prop:deterministic-per-step}, $N_k\leq T_k$ for $k\leq K_\delta$.
+
+    Fix $k$ such that $1\leq k \leq K_\delta$.
+    By \Cref{lem:beta-bound}, $\beta_k\leq \frac{D_\sigma r_{k-1}^2}{r_k^2}$.
+    By \Cref{lem:warm-start-bounds} and the fact that $H_\sigma\geq1$, $r_k\leq H_\sigma r_{k-1}$.
+    Thus,
+    \begin{align}
+         \log D_{\sigma}  + \log\frac{r_{k-1}^2}{r_k^2} \geq \log\frac{D}{H_\sigma^2} \geq 0,
+    \end{align}
+    since $D = \frac{(1+\sigma)^2C_0G_\sigma^2}{\sigma^2}\geq G_\sigma^2\geq H_\sigma^2$.
+    Here $C_0\geq1$, $\frac{1+\sigma}{\sigma}>1$, and $G_\sigma\geq H_\sigma$ by \Cref{lem:warm-start-bounds}.
+    Therefore, the maximum with $0$ in the $\left( \log \right)_+$ term can be dropped:
+    \begin{align}
+         (\log\beta_k)_+  \leq \max\left\{0, \log D_{\sigma}  + \log\frac{r_{k-1}^2}{r_k^2}\right\} =  \log D_{\sigma}  + \log\frac{r_{k-1}^2}{r_k^2}.
+    \end{align}
+    Summing and telescoping, for every $K\leq K_\delta$,
+    \begin{align}
+        \sum_{k=1}^{K} (\log\beta_k)_+  \leq K \log D_{\sigma}  + \log\frac{r_0^2}{r_K^2} \leq K \log D_{\sigma}  + \log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2},
+        \label{eq:telescoped-beta-bound}
+    \end{align}
     Combining \Cref{prop:deterministic-per-step,lem:beta-bound}
     \begin{align}
-        \sum_{k=1}^{K_\delta}N_k &\leq K_\delta s + \frac{1}{\log(1/\alpha)}\sum_{k=1}^{K_\delta} (\log\tilde{\beta}_k)_+  \\
+        \sum_{k=1}^{K_\delta}N_k \leq \sum_{k=1}^{K_\delta} T_k &\leq K_\delta s + \frac{1}{\log(1/\alpha)}\sum_{k=1}^{K_\delta} (\log{\beta}_k)_+  \\
         &\leq K_\delta\left(s + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}.
     \end{align}
     Adding the bound of \Cref{prop:deterministic-per-step} for $k=0$ gives the desired inequality in \Cref{eq:deterministic-total}.
