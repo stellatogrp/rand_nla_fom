@@ -74,8 +74,9 @@
 \begin{document}
 \maketitle
 \section{Analysis of a relatively inexact proximal point method}
-Let us consider the instructive example of applying a relatively inexact \gls{PPM} $L$-smooth convex function $f$.
-It is known that for any stepsize $\gamma > 0$, the iterates produced by $x_{k+1} = \prox_{\gamma f}(x_k)$ obey
+Suppose we wish to apply a relatively inexact \gls{PPM} to an $L$-smooth convex function $f \colon\R^n\to\R$ with $L>0$.
+We also assume $f$ has a minimizer $x^\star$.
+It is known that for any stepsize $\gamma > 0$, the iterates produced by $x_{k+1} = \prox_{\gamma f}(x_k)$ obey, for $k\geq1$,
 \begin{align}
     f(x_{k}) - f(x^\star) \leq \frac{\norm{x_0-x^\star}^2}{2\gamma k}.
 \end{align}
@@ -85,10 +86,10 @@ In practice, the proximal oracle call requires an iterative subroutine to comput
 \begin{align}
     x_{k+1}\approx \argmin_y\left\{ \gamma f(y) + \frac{1}{2}\|y-x_{k}\|^2 \right\} \label{eq:proximal-update}
 \end{align}
-Note that the proximal subproblem objective is $(1 + \gamma L)$-Lipschitz and $1$-strongly convex, so vanilla gradient descent with the optimal constant stepsize $\eta = \frac{2}{1+(\gamma L + 1)}$ converges to the true minimizer at a rate proportional to $\left( \frac{\gamma L}{\gamma_L + 2} \right)^\ell$, where $\ell$ is the number of inner iterations \citep[Theorem~2.1.15]{nesterov2004introductory}.
+Note that the proximal subproblem objective is $(1 + \gamma L)$-smooth and $1$-strongly convex, so vanilla gradient descent with the optimal constant stepsize $\eta = \frac{2}{1+(\gamma L + 1)}$ converges to the true minimizer at a rate proportional to $\left( \frac{\gamma L}{\gamma L + 2} \right)^\ell$, where $\ell$ is the number of inner iterations \citep[Theorem~2.1.15]{nesterov2004introductory}.
 More precisely, after $\ell$ inner iterations, the approximation $x_{k+1}^\ell$ satisfies
 \begin{align}
-    \norm{x_{k+1}^\ell - \prox_{\gamma f}(x_k)}^2 \leq \left( \frac{\gamma L}{\gamma L + 2} \right)^\ell \norm{x_{k+1}^0 - \prox_{\gamma f}(x_k)}^2
+    \norm{x_{k+1}^\ell - \prox_{\gamma f}(x_k)}^2 \leq \left( \frac{\gamma L}{\gamma L + 2} \right)^{2\ell} \norm{x_{k+1}^0 - \prox_{\gamma f}(x_k)}^2
 \end{align}
 The tradeoff in selecting the right choice of $\gamma$ becomes clear here: a larger $\gamma$ leads to more progress per proximal step, but requires a longer subroutine.
 On the other hand, a small $\gamma$ makes the inner iterative procedure easier, but leads to slower progress across outer iterations.
@@ -98,35 +99,37 @@ We will consider the following relatively inexact algorithm.
 \begin{algorithm}
 \caption{Relatively inexact \gls{PPM}}\label{alg:inexact-ppm}
 \begin{algorithmic}[1]
-\STATE \textbf{Initialize:} $x_0 \in \R^n$, inexactness $\sigma \in [0,1)$, outer stepsize $\gamma > 0$, inner stepsize $\eta$, stride $s$
+\STATE \textbf{Initialize:} $x_0 \in \R^n$, inexactness $\sigma \in [0,1)$, stepsize $\gamma > 0$, tolerance $\delta>0$
+\STATE Set $w_{-1} \leftarrow x_0$
 \FOR{$k = 0, 1, 2, \ldots$}
-    \FOR{$s$ iterations}
-        \STATE Update $w_{k}^{\ell+1} \leftarrow w_{k}^\ell - \eta\left( \gamma\nabla f(w_{k}^\ell) + w_{k}^\ell - x_k \right)$
+    \STATE Set $w_{k}^0 \leftarrow w_{k-1}$
+    \FOR{$\ell = 0,\dots$}
+        \IF {$\norm{\nabla f(w_{k}^\ell)} \leq \delta$}
+            \STATE Set $x_{k+1} \leftarrow  w_k\leftarrow w_{k}^\ell$.
+            \RETURN $x_{k+1}$.
+        \ELSIF {$\norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k} \leq \sigma \norm{w_{k}^\ell - x_{k}}$}
+            \STATE Set $w_{k} \leftarrow w_{k}^\ell$.
+            \STATE Set $x_{k+1} \leftarrow x_k - \gamma \nabla f(w_{k})$.
+            \STATE \textbf{break}
+        \ENDIF
+            % \STATE Update $w_{k}^{\ell+1} \leftarrow w_{k}^\ell - \eta\left( \gamma\nabla f(w_{k}^\ell) + w_{k}^\ell - x_k \right)$
+        \STATE Update $w_{k}^{\ell+1} \leftarrow \verb|InnerStep|(w_k^\ell, x_{k})$
     \ENDFOR
-    \IF {$\norm{\nabla f(w_{k}^\ell)} \leq \delta$}
-        \STATE $x_{k+1} \leftarrow w_{k}^\ell$.
-        \RETURN $x_{k+1}$.
-    \ENDIF
-    \IF {$\norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k} \leq \sigma \norm{w_{k}^\ell - x_{k}}$}
-        \STATE Set $w_{k} \leftarrow w_{k}^\ell$.
-        \STATE Set $x_{k+1} \leftarrow x_k - \gamma \nabla f(w_{k})$.
-    \ELSE
-        \STATE Go to line 3.
-    \ENDIF
 \ENDFOR
 \end{algorithmic}
 \end{algorithm}
-Note that the inner loop of \Cref{alg:inexact-ppm} is equivalent to running gradient descent with stepsize $\eta$ on the proximal subproblem \Cref{eq:proximal-update}.
+Note that the inner loop of \Cref{alg:inexact-ppm} can use gradient descent with stepsize $\eta$ on the proximal subproblem \Cref{eq:proximal-update}.
 
 We begin with some useful helper lemmas to guide the analysis of the method.
 \begin{lemma}\label{lem:exact-inexact-graph-pair-inequalities}
-    The proximal operator $\prox$ and its fixed-point residual $R(x) = x - \prox(x)$ are firmly nonexpansive.
-    Moreover,
+    The proximal operator $\prox :=\prox_{\gamma f}$ and its fixed-point residual $R(x) = x - \prox(x)$ are firmly nonexpansive.
+    Additionally,
     \begin{align}
         w &= \prox(w + \gamma \nabla f(w)),\label{eq:resolvent-identity-w} \\
         \gamma \nabla f(w) &= R(w + \gamma \nabla f(w)), \label{eq:fixed-point-identity-grad-w} \\
         \norm{w-\prox(x)}^2 + \norm{\gamma \nabla f(w)-R(x)}^2 &\leq \norm{w + \gamma \nabla f(w) - x}^2. \label{eq:first-order-error-component-bound}
     \end{align}
+    Moreover, $\norm{R(x)} \leq \dist{(x,\argmin f)}$.
 \end{lemma}
 \begin{proof}
     For the first equation, note that expanding the first-order condition for the proximal operator shows that
@@ -154,25 +157,31 @@ We begin with some useful helper lemmas to guide the analysis of the method.
     \begin{equation}
         \gamma \nabla f(w) = x + e - w = x + e - \prox(x+e) = R(x+e).
     \end{equation}
-    Thus, using the resolvent identities $w= \prox (w + \gamma\nabla f(w))$ and $\gamma \nabla f(w) = R(w + \gamma \nabla f(w))$ \Cref{eq:resolvent-identity-w,eq:fixed-point-identity-grad-w} and the component bound $\norm{x_1-x_2}^2 \geq \norm{\gamma \nabla f(w_1)-\gamma \nabla f(w_2)}^2 + \norm{w_1-w_2}^2$ in \Cref{eq:component-bound-expansiveness} with $x_1 = x+e$ and $x_2 = x$,
+    Thus, using the identities $w= \prox (w + \gamma\nabla f(w))$ and $\gamma \nabla f(w) = R(w + \gamma \nabla f(w))$ \Cref{eq:resolvent-identity-w,eq:fixed-point-identity-grad-w} and the component bound $\norm{x_1-x_2}^2 \geq \norm{\gamma \nabla f(w_1)-\gamma \nabla f(w_2)}^2 + \norm{w_1-w_2}^2$ in \Cref{eq:component-bound-expansiveness} with $x_1 = x+e$ and $x_2 = x$,
     \begin{align}
-        \norm{e}^2 = \norm{(x+e)-w}^2 &\geq \norm{R(x+e)-R(x)}^2 + \norm{\prox (x+e)-\prox (x)}^2 \\
-        &= \norm{R(w + \nabla f(w))-R(x)}^2 + \norm{\prox (w + \nabla f(w))-\prox (x)}^2 \\
+        \norm{e}^2 = \norm{(x+e)-x}^2 &\geq \norm{R(x+e)-R(x)}^2 + \norm{\prox (x+e)-\prox (x)}^2 \\
+        &= \norm{R(w + \gamma\nabla f(w))-R(x)}^2 + \norm{\prox (w + \gamma\nabla f(w))-\prox (x)}^2 \\
         &= \norm{\gamma \nabla f(w)-R(x)}^2 + \norm{w-\prox (x)}^2.
     \end{align}
     This completes the proof of \Cref{eq:first-order-error-component-bound}.
+
+    Lastly, if $x^\star\in\argmin f$, then $\prox(x^\star) = x^\star$.
+    Thus, $R(x^\star) = 0$, so by the nonexpansiveness of $R$,
+    \begin{align}
+        \norm{R(x)} = \norm{R(x) - R(x^\star)} \leq \norm{x-x^\star}.
+    \end{align}
+    Taking infimums shows the desired result.
 \end{proof}
 
 When the iterates satisfy the relative error criterion, we can say even more about the residuals $\norm{R(x)}$ and $\norm{\gamma \nabla f(w)}$.
 \begin{lemma}\label{lem:exact-graph-pair-relative-error-inequalities}
-    If the pair $(y,z)$ passes the relative error test, then we have
+    If the pair $(w,x)$ passes the relative error test, then we have
     \begin{align}
         (1-\sigma)\norm{w-x} \leq &\norm{R(x)} \leq (1+\sigma)\norm{w-x}, \label{eq:fixed-point-resolvent-bound} \\
         (1-\sigma)\norm{w-x} \leq &\norm{\gamma \nabla f(w)} \leq (1+\sigma)\norm{w-x}, \label{eq:fixed-point-update-bound}\\
-        \norm{\gamma z + y - w} &\leq \frac{\sigma}{1-\sigma}\norm{R(x)}, \label{eq:fixed-point-vs-error-bound}\\
+        \norm{w+\gamma\nabla f(w)-x} &\leq \frac{\sigma}{1-\sigma}\norm{R(x)}, \label{eq:fixed-point-vs-error-bound}\\
         \norm{\gamma \nabla f(w)} &\leq \frac{\norm{R(x)}}{1-\sigma}.\label{eq:fixed-point-update-vs-resolvent-bound}
     \end{align}
-    Moreover, $\norm{R(x)} \leq \dist{(x,\argmin f)}$.
 \end{lemma}
 \begin{proof}
     Suppose the relative error test $\norm{e}\leq\sigma\norm{w-x}$ holds.
@@ -193,16 +202,10 @@ When the iterates satisfy the relative error criterion, we can say even more abo
     \end{align}
     which is the bound \Cref{eq:fixed-point-update-vs-resolvent-bound}.
 
-    Lastly, if $x^\star\in\argmin f$, then $\prox(x^\star) = x^\star$.
-    Thus, $R(x^\star) = 0$, so by the nonexpansiveness of $R$,
-    \begin{align}
-        \norm{R(x)} = \norm{R(x) - R(x^\star)} \leq \norm{x-x^\star}.
-    \end{align}
-    Taking infimums shows the desired result.
 \end{proof}
 
 \begin{lemma}\label{lem:one-step-decrease-inequality}
-    For an accepted pair with $x^+ = x - \gamma \nabla f(w)$ and any $x^\star\in\argmin f$, 
+    For a pair $(x,w)$ with $x^+ = x - \gamma \nabla f(w)$ and any $x^\star\in\argmin f$,
     \begin{align}
         \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) \leq \norm{x - x^\star}^2 - \norm{x - w}^2 + \norm{w + \gamma\nabla f(w) - x}^2.
     \end{align}
@@ -220,18 +223,18 @@ When the iterates satisfy the relative error criterion, we can say even more abo
         &= \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\ip{w - x^\star}{\gamma \nabla f(w)} - 2\ip{e}{\gamma \nabla f(w)} + \norm{\gamma \nabla f(w)}^2 \\
         &\geq \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{e - \gamma \nabla f(w)}^2.
     \end{align}
-    In the last inequality we used the monotonicity of $\nabla f$ and completed the square.
+    In the last inequality we used the convexity of $f$ and completed the square.
     Rearranging shows that
     \begin{align}
-        \norm{x - x^\star}^2 &\geq \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{e - \nabla f(w)}^2 \\
+        \norm{x - x^\star}^2 &\geq \norm{x-\gamma \nabla f(w) - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{e - \gamma\nabla f(w)}^2 \\
         &= \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) - \norm{e}^2 + \norm{w-x}^2.
     \end{align}
     Applying the relative error rule, $\norm{e} \leq \sigma\norm{x-w}$, yields
     \begin{align}
-        \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) &\leq \norm{x - x^\star}^2 - \norm{e}^2 + \norm{w-x}^2 \\
+        \norm{x^+ - x^\star}^2 + 2\gamma \left( f(w) - f(x^\star)\right) &\leq \norm{x - x^\star}^2 + \norm{e}^2 - \norm{w-x}^2 \\
         &\leq \norm{x - x^\star}^2 - (1-\sigma^2)\norm{w-x}^2.
     \end{align}
-    Rearranging and using \Cref{eq:fixed-point-update-bound} of \Cref{lem:exact-inexact-graph-pair-inequalities} completes the proof.
+    Rearranging and using \Cref{eq:fixed-point-update-bound} of \Cref{lem:exact-graph-pair-relative-error-inequalities} completes the proof.
 \end{proof}
 
 A simple telescoping identity yields the follow result on the convergence of function values and gradient norms.
@@ -240,11 +243,11 @@ A simple telescoping identity yields the follow result on the convergence of fun
     \begin{align}
         \sum_{k=0}^{K-1}\left( 2\gamma \left( f(w_k) - f(x^\star)\right) + \frac{1-\sigma}{1+\sigma}\norm{\gamma\nabla f(w_k)}^2 \right) &\leq \dist{(x_0,\argmin f)}^2
     \end{align}
-    As a result,
+    Consequently, for $K>0$,
     \begin{equation}
         \min_{k=0,\dots,K-1}\left\{ f(w_k) - f(x^\star) \right\} \leq \frac{\dist{(x_0,\argmin f)}^2}{2\gamma K}.
     \end{equation}
-    Moreover, \Cref{alg:inexact-ppm} returns a point with $\norm{\nabla f(w_{K_\delta})}\leq\delta$, and the number of accepted updates $K_\delta$ satisfies
+    Moreover, if each inner solve terminates, \Cref{alg:inexact-ppm} returns a point with $\norm{\nabla f(w_{K_\delta})}\leq\delta$, and the number of accepted updates $K_\delta$ satisfies
     \begin{align}
         K_{\delta} \leq \left\lfloor \frac{(1+\sigma)\dist{(x_0,\argmin f)}^2}{\gamma^2\delta^2(1-\sigma)} \right\rfloor =: K_{\delta}^+.
     \end{align}
@@ -255,7 +258,7 @@ A simple telescoping identity yields the follow result on the convergence of fun
 \section{Inner Work Analysis}
 We begin by noting that gradient descent linearly contracts the first-order residual of \Cref{alg:inexact-ppm}.
 \begin{proposition}\label{prop:gd-inner-work-analysis}
-    For the inner iterations of \Cref{alg:inexact-ppm}, we have 
+    For the inner iterations of \Cref{alg:inexact-ppm} using gradient descent with $\eta=\frac{2}{\gamma L+2}$, we have
     \begin{align}
         \norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k}^2 &\leq (1+\gamma L)^2\alpha^\ell\norm{w_{k}^0 + \gamma\nabla f(w_{k}^0) - x_k}^2
     \end{align}
@@ -265,35 +268,38 @@ We begin by noting that gradient descent linearly contracts the first-order resi
 \begin{proof}
     Let us define the $k$th proximal objective function
     \begin{align}
-        \varphi_k := \gamma f(x) + \frac{1}{2}\norm{x-x_k}^2.
+        \varphi_k(x) := \gamma f(x) + \frac{1}{2}\norm{x-x_k}^2.
     \end{align}
     The proximal objective $\varphi_k$ is $\mu$-strongly convex and $L_\varphi$-smooth with $\mu = 1$ and $L_\varphi = 1 + \gamma L$, so its condition number is $\frac{L_\varphi}{\mu} = 1 + \gamma L$.
-    With stepsize $\frac{2}{L_\varphi+\mu} = \gamma_{\mathrm{GD}}$, gradient descent satisfies $\norm{x^l - x_k^\star}\leq \alpha^{l/2}\norm{x^0 - x_k^\star}$ with ${\alpha} = \left( \frac{L_\varphi - \mu}{L_\varphi + \mu} \right)^2 = \left( \frac{\gamma L}{\gamma L + 2} \right)^2$~\citep[Theorem 2.1.15]{nesterov2004introductory}.
-    Since $\mu\norm{x - x_k^\star}\leq\norm{\nabla\varphi_k(x)}\leq L_\varphi\norm{x - x_k^\star}$,
+    With stepsize $\frac{2}{L_\varphi+\mu} = \gamma_{\mathrm{GD}}$, gradient descent satisfies $\norm{w^l - x_k^\star}\leq \alpha^{l/2}\norm{w^0 - x_k^\star}$ with ${\alpha} = \left( \frac{L_\varphi - \mu}{L_\varphi + \mu} \right)^2 = \left( \frac{\gamma L}{\gamma L + 2} \right)^2$~\citep[Theorem 2.1.15]{nesterov2004introductory}.
+    Since $\mu\norm{x - x_k^\star}\leq\norm{\nabla\varphi_k(x)}\leq L_\varphi\norm{x - x_k^\star}$ for all $x$,
     \begin{align}
-        \norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k}^2 &= \gamma^2\norm{\nabla\varphi_k(x^l)}^2 \\
-        &\leq \gamma^2L_\varphi^2\left(\frac{\gamma L}{\gamma L + 2}\right)^{l}\norm{x^0 - x_k^\star}^2 \\
+        \norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k}^2 &= \norm{\nabla\varphi_k(x^{\ell})}^2 \\
+        &\leq L_\varphi^2\left(\frac{\gamma L}{\gamma L + 2}\right)^{2\ell}\norm{x^0 - x_k^\star}^2 \\
         &\leq \left(\frac{L_\varphi}{\mu}\right)^2 \alpha^\ell \norm{\nabla\varphi_k(x^0)}^2 \\
         &= (1+\gamma L)^2 \alpha^\ell \norm{w_{k}^0 + \gamma\nabla f(w_{k}^0) - x_k}^2.
     \end{align}
 \end{proof}
 \begin{proposition}\label{prop:agd-inner-work-analysis}
-    Using accelerated gradient descent in the inner loop of \Cref{alg:inexact-ppm} instead yields 
+    Define $\kappa= 1+\gamma L$ and set $w_k^{-1}=w_k^0$ at each solve.
+    We define the accelerated gradient descent iterates as $y^\ell=w_k^\ell+\frac{\sqrt{\kappa}-1}{\sqrt{\kappa}+1}(w_k^\ell-w_k^{\ell-1})$ and $w_k^{\ell+1}=y^\ell-t^{-2}\nabla\varphi_k(y^\ell)$.
+    Using accelerated gradient descent in the inner loop of \Cref{alg:inexact-ppm} yields
     \begin{align}
         \norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k}^2 &\leq 2(1+\gamma L)\alpha^\ell\norm{w_{k}^0 + \gamma\nabla f(w_{k}^0) - x_k}^2
     \end{align}
     where $\alpha = 1 - \frac{1}{\sqrt{1+\gamma L}}$.
 \end{proposition}
 The proof is extremely similar to that of \Cref{prop:gd-inner-work-analysis}, so we skip it here.
+
 We remark that more broadly, a first-order algorithm that is comparable to gradient descent will linearly contract the first-order residual, so guarantees simlar to \Cref{prop:gd-inner-work-analysis,prop:agd-inner-work-analysis} hold for a variety of algorithms.
 We extract this critical feature into an assumption.
 \begin{assumption}\label{assumption:inner-work-contraction}
     We assume that the inner procedure referred to in \Cref{alg:inexact-ppm} has a guarantee of the form
     \begin{align}
-        \norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k}^2 \leq C_0 \alpha^l \norm{w_{k}^0 + \gamma\nabla f(w_{k}^0) - x_k}^2
+        \norm{w_{k}^\ell + \gamma\nabla f(w_{k}^\ell) - x_k}^2 \leq C_0 \alpha^\ell \norm{w_{k}^0 + \gamma\nabla f(w_{k}^0) - x_k}^2
     \end{align}
-    where $0<\alpha < 1$ and $C_0\geq 1$ are constants that do not depend on $k$ or $l$.
-    Here the superscripts represent \emph{inner} iterations (those in the loop of lines 3--5 in \Cref{alg:inexact-ppm}).
+    where $0<\alpha < 1$ and $C_0\geq 1$ are constants that do not depend on $k$ or $\ell$.
+    Here the superscripts represent \emph{inner} iterations (those in the loop of lines 5--15 in \Cref{alg:inexact-ppm}).
 \end{assumption}
 
 
@@ -327,8 +333,9 @@ We extract this critical feature into an assumption.
     From \Cref{lem:exact-inexact-graph-pair-inequalities}, we see that $\norm{R(x_k) - \gamma \nabla f(w_k)}\leq\norm{e_k}\leq\frac{\sigma}{1-\sigma}\norm{R(x_k)}$.
     Since $R$ is nonexpansive and $\norm{R(\prox (x_k))} = \norm{\prox (x_k) - \prox (\prox (x_k))}\leq\norm{x_k - \prox (x_k)}$, we get
     \begin{align}
-        \norm{R(x_{k+1})} &= \norm{x_{k+1}-\prox (x_{k+1})} \\
-        &= \norm{\prox (x_k) + R(x_k) - \gamma \nabla f(w_k)-\prox (\prox(x_{k})+ R(x_k) - \gamma \nabla f(w_k))} \\
+        \norm{R(x_{k+1})} &\leq \norm{R(\prox(x_k))} + \norm{R(x_{k+1})-R(\prox(x_k))} \\
+        &\leq \norm{R(\prox(x_k))} + \norm{x_{k+1}-\prox(x_k)} \\
+        &= \norm{\prox (x_k) - \prox (\prox (x_k))} + \norm{R(x_k) - \gamma \nabla f(w_k)} \\
         &\leq\norm{R(x_k)} + \norm{R(x_k) - \gamma \nabla f(w_k)} \\
         &\leq\frac{1}{1-\sigma}\norm{R(x_k)},
     \end{align}
@@ -338,40 +345,43 @@ We extract this critical feature into an assumption.
     These constants are not tight, and can be improved significantly.
 \end{remark}
 
+For the rest of this section, assume $0<\sigma<1$, and $\argmin f\neq\varnothing$.
+We denote the positive part of the logarithm as $(\log t)_+=\max\{0,\log t\} = \log\max\{1,t\}$ with the convention that $\log t = -\infty$ for $t \leq 0$.
 \begin{proposition}\label{prop:deterministic-per-step}
-    The number of inner steps at outer iteration $k$, denoted $N_k$, satisfies
+    Under \Cref{assumption:inner-work-contraction}, the number of inner steps at outer iteration $k$, denoted $N_k$, satisfies
     \begin{align}
-        N_k\leq s + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}
+        N_k \leq \left\lceil\frac{(\log\beta_k)_+}{\log(1/\alpha)}\right\rceil \leq 1 + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}
     \end{align}
     where 
     \begin{align}
-        {\beta}_k = \frac{(1+\sigma)^2C_0\norm{w^{0} + \gamma \nabla f(w^{0}) - x_k}^2}{\sigma^2\max\{\norm{R(x_k)}^2,\gamma^2\delta^2\}},
+        {\beta}_k = \frac{(1+\sigma)^2C_0\norm{w_k^0 + \gamma \nabla f(w_{k}^{0}) - x_k}^2}{\sigma^2\max\{\norm{R(x_k)}^2,\gamma^2\delta^2\}},
     \end{align}
 \end{proposition}
 \begin{proof}
     We fix an outer iteration $k$ and drop the subscripts for brevity.
 
-    If $N_k > sl$, then both tests in \Cref{alg:inexact-ppm} fail at the check after $sl$ inner iterations.
-    Write $y = w^{sl}$ and $e = w^{sl} + \gamma\nabla f(w^{sl}) - x_k$.
-    Thus, $\norm{e} > \sigma \norm{w^{sl} - x_k}$.
+    If $N_k > \ell$, then both tests in \Cref{alg:inexact-ppm} fail at the check after $\ell$ inner iterations.
+    We drop subscripts for brevity: $w = w^{\ell}$ and $e = w^{\ell} + \gamma\nabla f(w^{\ell}) - x_k$.
+    Thus, $\norm{e} > \sigma \norm{w^{\ell} - x_k}$.
     % The bounds \Cref{eq:fixed-point-resolvent-bound,eq:fixed-point-update-bound} cannot be used here, since they assume the relative error test \emph{passes}.
-    Note that \Cref{lem:exact-inexact-graph-pair-inequalities} gives $\norm{w - J(x_k)}\leq\norm{e}$, so
+    Note that \Cref{lem:exact-inexact-graph-pair-inequalities} gives $\norm{w - \prox(x_k)} \leq\norm{e}$, so
     \begin{align}
-        \norm{R(x_k)} \leq \norm{w - x_k} + \norm{w - J(x_k)} < \frac{\norm{e}}{\sigma} + \norm{e} = \frac{1+\sigma}{\sigma}\norm{e}.
+        \norm{R(x_k)} \leq \norm{w - x_k} + \norm{w - \prox(x_k)} < \frac{\norm{e}}{\sigma} + \norm{e} = \frac{1+\sigma}{\sigma}\norm{e}.
     \end{align}
-    Similarly, since $\gamma \nabla f(w^{sl}) = e - (w - x_k)$ and the terminal test fails ($\norm{\nabla f(w^{sl})} > \delta$),
+    Similarly, since $\gamma \nabla f(w^{\ell}) = e - (w - x_k)$ and the terminal test fails ($\norm{\nabla f(w^{\ell})} > \delta$),
     \begin{align}
-        \gamma\delta < \norm{\gamma \nabla f(w^{sl})} \leq \norm{e} + \norm{w - x_k} < \frac{1+\sigma}{\sigma}\norm{e}.
+        \gamma\delta < \norm{\gamma \nabla f(w^{\ell})} \leq \norm{e} + \norm{w - x_k} < \frac{1+\sigma}{\sigma}\norm{e}.
     \end{align}
     This implies that one of the tests passes as soon as $\norm{e}\leq\frac{\sigma}{1+\sigma}\max\{\norm{R(x_k)},\gamma\delta\}$.
 
-    At the check after $sl$ inner iterations, the inner guarantee \Cref{assumption:inner-work-contraction} yields
+    At the check after $\ell$ inner iterations, the inner guarantee \Cref{assumption:inner-work-contraction} yields
     \begin{align}
-        \norm{w^{sl} + \gamma \nabla f(w^{sl}) - x_k}^2 &\leq C_0\alpha^{sl}\norm{w^{0} + \gamma \nabla f(w^{0}) - x_k}^2 \\
-        &= {\beta}_k\alpha^{sl}\left(\frac{\sigma}{1+\sigma}\right)^2\max\{\norm{R(x_k)},\gamma\delta\}^2.
+        \norm{w^{\ell} + \gamma \nabla f(w^{\ell}) - x_k}^2 &\leq C_0\alpha^{\ell}\norm{w^{0} + \gamma \nabla f(w^{0}) - x_k}^2 \\
+        &= {\beta}_k\alpha^{\ell}\left(\frac{\sigma}{1+\sigma}\right)^2\max\{\norm{R(x_k)},\gamma\delta\}^2.
     \end{align}
-    By the first paragraph, the inner loop exits by the first check $l$ with ${\beta}_k\alpha^{sl}\leq 1$, and $l \geq \lceil\frac{ (\log{\beta}_k)_+ }{s\log(1/\alpha)}\rceil$ satisfies this.
-    This proves \Cref{prop:deterministic-per-step}, and in particular $N_k\leq s + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}$.
+    By the first paragraph, the inner loop exits by the first check $\ell$ with ${\beta}_k\alpha^{\ell}\leq 1$, and $\ell \geq \lceil\frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}\rceil$ satisfies this.
+    If $\beta_k\leq1$, the initial check passes and $N_k=0$.
+    This proves \Cref{prop:deterministic-per-step}, and in particular $N_k\leq 1 + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}$.
 \end{proof}
 
 \begin{lemma}\label{lem:beta-bound}
@@ -389,17 +399,18 @@ We extract this critical feature into an assumption.
     This follows from applying \Cref{lem:warm-start-bounds} to the definition of $\beta_k$ in \Cref{prop:deterministic-per-step}.
 \end{proof}
 
-\begin{theorem}
-    The total inner work satisfies
+\begin{theorem}\label{thm:deterministic-total}
+    Under \Cref{assumption:inner-work-contraction}, the total inner work satisfies
     \begin{align}
-        \sum_{k=0}^{K_\delta}N_k &\leq s\left\lceil\frac{ (\log{\beta}_0)_+ }{s\log(1/\alpha)}\right\rceil + K_\delta\left(s + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}. \label{eq:deterministic-total}
+        \sum_{k=0}^{K_\delta}N_k &\leq \left\lceil\frac{ (\log{\beta}_0)_+ }{\log(1/\alpha)}\right\rceil + K_\delta\left(1 + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}. \label{eq:deterministic-total}
     \end{align}
 \end{theorem}
 \begin{proof}
+    Each solve exits by \Cref{prop:deterministic-per-step}, so $K_\delta$ is finite by \Cref{thm:convergence-guarantee}.
 
     Let $r_k := \max\{\norm{R(x_k)},\gamma\delta\}$ and
     \begin{align}
-        T_k := s + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}.
+        T_k := 1 + \frac{ (\log{\beta}_k)_+ }{\log(1/\alpha)}.
     \end{align}
     By \Cref{prop:deterministic-per-step}, $N_k\leq T_k$ for $k\leq K_\delta$.
 
@@ -408,9 +419,9 @@ We extract this critical feature into an assumption.
     By \Cref{lem:warm-start-bounds} and the fact that $H_\sigma\geq1$, $r_k\leq H_\sigma r_{k-1}$.
     Thus,
     \begin{align}
-         \log D_{\sigma}  + \log\frac{r_{k-1}^2}{r_k^2} \geq \log\frac{D}{H_\sigma^2} \geq 0,
+         \log D_{\sigma}  + \log\frac{r_{k-1}^2}{r_k^2} \geq \log\frac{D_{\sigma}}{H_\sigma^2} \geq 0,
     \end{align}
-    since $D = \frac{(1+\sigma)^2C_0G_\sigma^2}{\sigma^2}\geq G_\sigma^2\geq H_\sigma^2$.
+    since $D_{\sigma} = \frac{(1+\sigma)^2C_0G_\sigma^2}{\sigma^2}\geq G_\sigma^2\geq H_\sigma^2$.
     Here $C_0\geq1$, $\frac{1+\sigma}{\sigma}>1$, and $G_\sigma\geq H_\sigma$ by \Cref{lem:warm-start-bounds}.
     Therefore, the maximum with $0$ in the $\left( \log \right)_+$ term can be dropped:
     \begin{align}
@@ -423,10 +434,52 @@ We extract this critical feature into an assumption.
     \end{align}
     Combining \Cref{prop:deterministic-per-step,lem:beta-bound}
     \begin{align}
-        \sum_{k=1}^{K_\delta}N_k \leq \sum_{k=1}^{K_\delta} T_k &\leq K_\delta s + \frac{1}{\log(1/\alpha)}\sum_{k=1}^{K_\delta} (\log{\beta}_k)_+  \\
-        &\leq K_\delta\left(s + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}.
+        \sum_{k=1}^{K_\delta}N_k \leq \sum_{k=1}^{K_\delta} T_k &\leq K_\delta + \frac{1}{\log(1/\alpha)}\sum_{k=1}^{K_\delta} (\log{\beta}_k)_+  \\
+        &\leq K_\delta\left(1 + \frac{ \log D_{\sigma} }{\log(1/\alpha)}\right) + \frac{1}{\log(1/\alpha)}\log\frac{\max\{\norm{R(x_0)}^2,\gamma^2\delta^2\}}{\gamma^2\delta^2}.
     \end{align}
-    Adding the bound of \Cref{prop:deterministic-per-step} for $k=0$ gives the desired inequality in \Cref{eq:deterministic-total}.
+    Adding the ceiling bound of \Cref{prop:deterministic-per-step} for $k=0$ gives the desired inequality in \Cref{eq:deterministic-total}.
+    For $K_\delta=0$, the first solve is also the terminal solve and is counted once.
 \end{proof}
+
+\subsection{Parameter Selection}
+Note that the stepsize $\gamma$ enters the bound of \Cref{thm:deterministic-total} through the outer iteration complexity $K_\delta$ and the inner procedure constants $C_0$ and $\alpha$.
+This opens to door to choosing $\gamma$ to minimize the total number of \emph{inner} iterations, answering the question raised at the beginning of this work.
+For the remainder of this section, we assume that the inner procedure referred to in \Cref{alg:inexact-ppm} is gradient descent with the optimal constant stepsize, so we satisy \Cref{assumption:inner-work-contraction} via \Cref{prop:gd-inner-work-analysis}.
+
+
+\begin{example}[Two inner steps on a quadratic]\label{ex:gd-cancellation}
+    Consider the objective $f(x)=\frac{1}{2}x^T Hx $ with $H=\begin{bmatrix}
+        m & 0 \\ 0 & 1
+    \end{bmatrix}$
+    Set
+    \[
+        m=\frac{9-4\sqrt{2}}{8},\qquad x_0=(1,8),\qquad
+        \gamma=\frac{6+2\sqrt{2}}{7},\qquad \sigma=\frac34,\qquad \delta=10^{-6}.
+    \]
+    Note that $f$ is $1$-smooth.
+    Counting the initial gradient and reusing gradients at warm starts, \Cref{alg:inexact-ppm} reaches the exact minimizer in three gradient evaluations.
+    Gradient descent on $f$ with any constant stepsize needs at least 17 evaluations to reach $\norm{\nabla f}\leq\delta$.
+
+    Both tests fail at $w_0^0=x_0$, so the first inner step gives $y=(I-hH)x_0$, where $h=\frac{2\gamma}{\gamma+2}=\frac{4+\sqrt{2}}{7}$.
+    Since $\norm{Hy}>\delta$, each time the relative test passes, the center moves by $-\gamma Hy$ and the next solve starts at $y$.
+    At $x_j=x_0-j\gamma Hy$ for $j=0,1,2,3$, the ratios $\frac{\norm{y+\gamma Hy-x_j}}{\norm{y-x_j}}$ are approximately $0.630$, $0.426$, $0.603$, and $3.145$, respectively.
+    Thus the first three solves accept $y$, and the fourth takes one more inner step,
+    \begin{align}
+        w_3^1 &= y-\frac{2}{\gamma+2}(y+\gamma Hy-x_3) \\
+              &= \left[I-(4h+\tfrac{1}{2}h^2)H+4h^2H^2\right]x_0 \\
+              &= (I-H)(I-\tfrac{1}{m}H)x_0=0,
+    \end{align}
+    since $4h^2=\frac{1}{M}$ and $4h+\frac{1}{2}h^2=1+\frac{1}{m}$.
+    The inner step counts are therefore $(1,0,0,1)$.
+
+    For comparison, after $n$ gradient steps on $f$ with stepsize $t>0$, the gradient is $g_n(t)=(m(1-tm)^n,8(1-t)^n)$.
+    For $n\leq15$, the first component is at least $m(1-\frac{34}{25}m)^{15}>\delta$ if $t\leq \frac{34}{25}$.
+    For $t>\frac{34}{25}$ and $n\leq15$, the second component has magnitude at least $8(\frac{9}{25})^{15}>\delta$.
+    Direct substitution gives $\norm{g_{16}(\frac{34}{25})}\leq\delta$, so 17 evaluations suffice.
+    With $t=L^{-1}=1$, the first $n$ with $m(1-m)^n\leq\delta$ is 24, giving 25 evaluations.
+\end{example}
+
+
+
 \printbibliography
 \end{document}

@@ -1,0 +1,22 @@
+{
+  "challenge_module": "PPM.Challenge",
+  "solution_module": "PPM.Solution",
+  "theorem_names": [
+    "PPM.exact_inexact_graph_pair_inequalities",
+    "PPM.exact_graph_pair_relative_error_inequalities",
+    "PPM.one_step_decrease_inequality",
+    "PPM.convergence_guarantee",
+    "PPM.gd_inner_work_analysis",
+    "PPM.agd_inner_work_analysis",
+    "PPM.warm_start_bounds",
+    "PPM.deterministic_per_step",
+    "PPM.beta_bound",
+    "PPM.deterministic_total",
+    "PPM.gd_cancellation"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ]
+}

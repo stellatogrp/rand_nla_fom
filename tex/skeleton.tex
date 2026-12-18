@@ -222,22 +222,47 @@ Therefore, we may take \Cref{lem:B-properties} as an assumption.
 % \Cref{prop:davis-yin}
 \TODO{add ref to example}
 Using \Cref{assumption:well-defined-resolvents,assumption:well-defined-b-operator}, we can now introduce \Cref{alg:main-algorithm}, whose convergence properties we will analyze in this section.
+% \begin{algorithm}
+% \caption{\TODO{name?}}\label{alg:main-algorithm}
+% \begin{algorithmic}[1]
+% \STATE \textbf{Initialize:} $w_0 \in \Dcal$, inexactness $\sigma \in [0,1)$, stepsize $\gamma > 0$, stride $s \in\mathbb{N}$, and terminal error $\delta$
+% \FOR{$k = 0, 1, 2, \ldots$}
+%   \STATE Produce a pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$ with
+%   \[
+%     \Ccal z_{k} \in \Acal u_{k}, \qquad
+%     \gamma z_{k} + \Ccal^* u_{k} \approx w_k.
+%   \]
+%     \IF {$\norm{z_{k}} \leq \delta$}
+%         \RETURN $(u_k, z_k,w_k)$.
+%     \ELSIF {$\norm{\gamma z_{k} + \Ccal^* u_{k} - w_k} \leq \sigma \norm{\Ccal^* u_{k} - w_k}$}
+%         \STATE Set $w_{k+1} \leftarrow w_k - \gamma z_{k}$.
+%     \ELSE
+%         \STATE Improve the pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$ with $\Ccal z_{k} \in \Acal u_{k}$ via the iterative procedure $s$ times and go to line 4.
+%     \ENDIF
+% \ENDFOR
+% \end{algorithmic}
+% \end{algorithm}
+
+
 \begin{algorithm}
 \caption{\TODO{name?}}\label{alg:main-algorithm}
 \begin{algorithmic}[1]
-\STATE \textbf{Initialize:} $w_0 \in \Dcal$, inexactness $\sigma \in [0,1)$, stepsize $\gamma > 0$, stride $s \in\mathbb{N}$, and terminal error $\delta$
+\STATE \textbf{Initialize:} $w_0 \in \Hcal$, inexactness $\sigma \in [0,1)$, outer stepsize $\gamma > 0$, tolerance $\delta$, stride $s$
 \FOR{$k = 0, 1, 2, \ldots$}
-  \STATE Produce a pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$ with
-  \[
-    \Ccal z_{k} \in \Acal u_{k}, \qquad
-    \gamma z_{k} + \Ccal^* u_{k} \approx w_k.
-  \]
-    \IF {$\norm{z_{k}} \leq \delta$}
-        \RETURN $(u_k, z_k,w_k)$.
-    \ELSIF {$\norm{\gamma z_{k} + \Ccal^* u_{k} - w_k} \leq \sigma \norm{\Ccal^* u_{k} - w_k}$}
-        \STATE Set $w_{k+1} \leftarrow w_k - \gamma z_{k}$.
+    \STATE Set $\ell \leftarrow 0$
+    \FOR{$j = \ell, \dots,\ell+s$}
+        % \STATE Apply the iterative procedure once to the pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$, where $\Ccal z_{k} \in \Acal u_{k}$.
+        \STATE $(u_{k}^{j+1}, z_{k}^{j+1}) \leftarrow \verb|IterativeProcedure|(u_k^j, z_k^j, w_{k})$, where $\Ccal z_{k}^j \in \Acal u_{k}^j$.
+    \ENDFOR
+    \STATE Set $\ell \leftarrow \ell + s$
+    \IF {$\norm{z_k^\ell} \leq \delta$}
+        \STATE $(u_k, z_k) \leftarrow (u_k^\ell, z_k^\ell)$.
+        \RETURN $(u_k, z_k, w_{k})$.
+    \ELSIF {$\norm{\gamma z_{k}^\ell + \Ccal^* u_{k}^\ell - w_k} \leq \sigma \norm{\Ccal^* u_{k}^\ell - w_k}$}
+        \STATE $(u_k, z_k) \leftarrow (u_k^\ell, z_k^\ell)$.
+        \STATE Set $w_{k+1} \leftarrow w_k - \gamma z_k$.
     \ELSE
-        \STATE Improve the pair $(u_{k}, z_{k}) \in \Hcal \times \Dcal$ with $\Ccal z_{k} \in \Acal u_{k}$ via the iterative procedure $s$ times and go to line 4.
+        \STATE Go to line 3.
     \ENDIF
 \ENDFOR
 \end{algorithmic}

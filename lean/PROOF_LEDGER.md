@@ -1,5 +1,7 @@
 # Proof ledger
 
+For the eleven results in `tex/ppm.tex`, see the [deterministic PPM proof ledger](PPM/PROOF_LEDGER.md). The checks below concern the operator manuscript.
+
 All 21 numbered lemmas, propositions, theorems and corollaries in the manuscript have a target below. The infinite-inner-loop example and the Douglas–Rachford specialization bring the total to 23. The challenge and solution declare the same names in separate modules.
 
 ## Checked revision

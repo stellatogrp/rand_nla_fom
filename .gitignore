@@ -49,6 +49,7 @@ tex/*.snm
 tex/*.vrb
 tex/*.dvi
 tex/*.xdv
+tex/*.xdy
 tex/*.auxlock
 tex/*.synctex(busy)
 
